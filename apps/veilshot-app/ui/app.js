@@ -29,7 +29,9 @@
   let tool = 'lasso';
   let invertMode = false;
   let hideAmounts = false;
-  let ops = []; // Unified history: redaction shapes, move patches, text replacements
+  let ops = []; // Unified history
+  let redoStack = [];
+  let peekingOriginal = false;
   let drawing = false;
   let currentOp = null;
 
@@ -93,16 +95,32 @@
     if (activeMovePatch) {
       activeMovePatch = null;
       draggingPatch = false;
-    } else {
-      ops.pop();
+    } else if (ops.length > 0) {
+      redoStack.push(ops.pop());
     }
     render();
   }
 
+  function redo() {
+    if (redoStack.length > 0) {
+      ops.push(redoStack.pop());
+      render();
+    }
+  }
+
   document.getElementById('undoBtn').addEventListener('click', undo);
+  document.getElementById('redoBtn').addEventListener('click', redo);
+
+  const compareBtn = document.getElementById('compareBtn');
+  compareBtn.addEventListener('pointerdown', () => { peekingOriginal = true; compareBtn.classList.add('active'); render(); });
+  const stopPeek = () => { if (!peekingOriginal) return; peekingOriginal = false; compareBtn.classList.remove('active'); render(); };
+  compareBtn.addEventListener('pointerup', stopPeek);
+  compareBtn.addEventListener('pointerleave', stopPeek);
+  compareBtn.addEventListener('pointercancel', stopPeek);
   document.getElementById('clearBtn').addEventListener('click', () => {
     activeMovePatch = null;
     ops = [];
+    redoStack = [];
     closeTextBar();
     render();
   });
@@ -112,6 +130,9 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       undo();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      redo();
     } else if (!e.ctrlKey && !e.metaKey) {
       const k = e.key.toLowerCase();
       if (k === 'l') setTool('lasso');
@@ -475,6 +496,7 @@
   function render() {
     if (!sourceCanvas) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (peekingOriginal) { ctx.drawImage(sourceCanvas, 0, 0); return; }
     const style = styleSelect.value;
 
     const redactOps = ops.filter(o => o.kind === 'redact');
@@ -609,6 +631,17 @@
       } catch (err) {
         if (err && err.name === 'AbortError') return;
       }
+    }
+
+    // 2b. Tauri native Android fallback save to Download/Pictures
+    if (isTauri) {
+      try {
+        const dataUrl = canvas.toDataURL('image/png');
+        const b64 = dataUrl.split(',')[1] || '';
+        const savedPath = await window.__TAURI_INTERNALS__.invoke('save_png_bytes', { pngBase64: b64 });
+        setStatus(`Kaydedildi: ${savedPath}`);
+        return;
+      } catch (_) {}
     }
 
     // 3. Fallback direct download

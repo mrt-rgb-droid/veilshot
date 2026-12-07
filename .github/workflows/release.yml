@@ -70,7 +70,15 @@ jobs:
         with:
           targets: aarch64-linux-android
 
+      - name: Cache Tauri CLI binary
+        id: cache-tauri
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: ${{ runner.os }}-tauri-cli-v2
+
       - name: Install Tauri CLI v2
+        if: steps.cache-tauri.outputs.cache-hit != 'true'
         run: cargo install tauri-cli --version "^2" --locked
 
       - name: Initialize Tauri Android, strip INTERNET, add Share/Edit screenshot intents
