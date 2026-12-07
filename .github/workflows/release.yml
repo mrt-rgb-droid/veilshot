@@ -95,7 +95,7 @@ jobs:
           mkdir -p "$HOME/.tauri-cli"
           npm --prefix "$HOME/.tauri-cli" install --no-audit --no-fund @tauri-apps/cli@2
           echo "$HOME/.tauri-cli/node_modules/.bin" >> "$GITHUB_PATH"
-          tauri --version
+          "$HOME/.tauri-cli/node_modules/.bin/tauri" --version
 
       - name: Initialize Tauri Android, update launcher icons, strip INTERNET & add bridges
         working-directory: apps/veilshot-app/src-tauri

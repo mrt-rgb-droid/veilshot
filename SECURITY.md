@@ -1,17 +1,17 @@
-# VeilShot Güvenlik Politikası
+# VeilShot Security Policy
 
-VeilShot, kişisel ve finansal verileri (IBAN, T.C. Kimlik No, kredi kartı, bakiye, API anahtarları) işlemek için tasarlanmış **%100 çevrimdışı** bir gizlilik aracıdır.
+VeilShot is an **offline-first privacy tool** designed to process sensitive personal and financial screenshots (IBANs, national IDs, payment cards, account balances, and API credentials) locally on the user's device.
 
-## Temel Güvenlik Garantileri
+## Core Security Guarantees
 
-1. **Sıfır Ağ İzni (Zero-Network):** Çekirdek kütüphanelerde hiçbir HTTP, telemetri veya ağ bağımlılığı yer almaz. Android ve Tauri yapılandırmalarında internet izni bulunmaz.
-2. **Sıfır Disk İzi (In-Memory):** Ham ekran görüntüleri geçici dosyalara yazılmaz; OCR (`stdin`/`stdout`) ve sansürleme işlemleri RAM üzerinde yürütülür.
-3. **Bellek Sıfırlama (`zeroize`):** Ham görüntü baytları (`SensitiveBytes`) ve algılanan hassas metinler (`Finding`) işlem bittiğinde RAM üzerinde sıfırlanır (`0x00`).
-4. **Hata Toleranslı Güvenlik (Fail-Closed):** OCR karakter hataları (`0`/`O`, `1`/`l`/`I`) veya eksik/bozuk yazılmış IBAN/Kart/TCKN verileri sızdırılmak yerine `Suspected` olarak işaretlenip sansürlenir.
-5. **Log ve Terminal Koruması:** Hassas veriler varsayılan olarak terminale maskeli özet (`TR33****1326`) olarak basılır.
-6. **Geri Döndürülemez Sansür & EXIF Temizliği:** Varsayılan kapatma modu düz renk bloktur; çıktı PNG sıfırdan kodlanarak EXIF, GPS ve cihaz üst verileri tamamen silinir.
-7. **Otomatik Güvenlik Denetimi:** Her güncellemede GitHub Actions üzerinde `cargo-audit` güvenlik taraması çalışır.
+1. **Zero Network Access:** The core workspace contains no HTTP, networking, or telemetry crates. Android release builds strip `android.permission.INTERNET` from `AndroidManifest.xml` and set `android:allowBackup="false"`.
+2. **In-Memory Processing:** Raw screenshots are never written to temporary files during CLI OCR (`stdin`/`stdout`) or pixel redaction. Android direct sharing writes only the redacted output to an isolated app cache directory (`FileProvider`) and clears previous files on each share.
+3. **Memory Zeroization (`zeroize`):** Raw image byte buffers (`SensitiveBytes`) and detected secret spans (`Finding`) are overwritten with zeroes (`0x00`) in RAM when dropped.
+4. **Fail-Closed Detection:** OCR character confusions (`0`/`O`, `1`/`l`/`I`) or partially corrupted IBAN/Card/ID strings are flagged as `Suspected` and redacted rather than silently skipped.
+5. **Safe Terminal Output:** CLI scan output masks detected secrets by default (e.g., `TR33****1326`) to prevent accidental leakage into shell logs.
+6. **Irreversible Redaction & EXIF Removal:** The default redaction style is a solid opaque fill. All exported images are re-encoded from raw pixels, stripping EXIF, GPS, and device metadata.
+7. **Automated Audits:** Every push and pull request runs `cargo-audit` in CI to check for known crate vulnerabilities.
 
-## Güvenlik Açığı Bildirimi
+## Reporting a Vulnerability
 
-Bir güvenlik açığı tespit ederseniz herkese açık Issue açmak yerine GitHub **Security Advisories (Private Vulnerability Reporting)** üzerinden bildirin.
+If you discover a security issue, please report it privately through GitHub **Security Advisories (Private Vulnerability Reporting)** rather than opening a public issue.

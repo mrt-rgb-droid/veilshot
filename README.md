@@ -3,65 +3,112 @@
 [![CI](https://github.com/mrt-rgb-droid/veilshot/actions/workflows/ci.yml/badge.svg)](https://github.com/mrt-rgb-droid/veilshot/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Çevrimdışı ekran görüntüsü sansürleme, metin düzenleme ve dönüştürme aracı. Android, Windows, macOS ve Linux için Rust + Tauri v2 ile geliştirilmiştir.
+**Zero-network screenshot redactor, in-place text editor, and format converter built with Rust and Tauri v2.**
 
-Buluta yükleme yok, telemetri yok, internet izni yok.
+VeilShot detects and wipes sensitive data from screenshots—IBANs, payment cards, national IDs, emails, phone numbers, account balances, and API tokens—completely offline in RAM before you share them. No cloud uploads, no analytics, no temporary files left on disk, and **no `INTERNET` permission** in Android builds.
 
 ![VeilShot before and after redaction](assets/demo-comparison.png)
 
-## Özellikler
+---
 
-- **Sıfır Ağ & EXIF Temizliği**: Android APK'da `INTERNET` izni derleme sırasında kaldırılır. Kaydedilen ve paylaşılan tüm görseller ham piksellerden yeniden kodlanarak GPS, cihaz ve tarih meta verilerinden arındırılır.
-- **Çevrimdışı OCR & Hassas Veri Algılama**:
-  - **Android**: Gömülü çevrimdışı Google ML Kit OCR (internet gerektirmez).
-  - **Masaüstü / CLI**: Yerel Tesseract (`stdin/stdout`, geçici dosya oluşturmaz).
-  - IBAN (Mod-97), kredi kartı (Luhn), TCKN (11 haneli doğrulama), e-posta, telefon, API anahtarı ve isteğe bağlı para tutarlarını tek dokunuşla sansürler.
-- **Akıllı Metin Düzenleme**: `Metin Düzenle` açıldığında görseldeki yazılar vurgulanır. Üzerine dokunarak arka plan gradyanı, yazı rengi, harf boyutu, kalınlık ve yazı tipi otomatik eşleştirilmiş şekilde metni canlı önizlemeyle değiştirebilirsiniz.
-- **Sansür & İşaretleme Araçları**:
-  - **Sansür**: Hızlı Fırça (`B`), Serbest Çizim (`L`), Yuvarlak (`C`), Kutu (`R`), Ters Sansür / Spot (`I`).
-  - **Stiller**: Düz Blok (en güvenli), Akıllı Dolgu, Mozaik, Bulanıklaştırma.
-  - **İşaretleme & Düzenleme**: Ok (`A`), Fosforlu Vurgu (`H`), Kes & Taşı (`M`), Parça Kaydet / Kırp (`X`), Yakınlaştırma (`− / 100% / +`).
-- **Kaydetmeden Doğrudan Paylaşım**: Android'de yerel paylaşım menüsüyle galeriye kaydetmeden tek dokunuşla paylaşım.
-- **Format Dönüştürme & Toplu İşlem (Batch)**:
-  - Aynı formatta veya **PNG, JPEG, WebP, BMP, ICO (256×256), PDF** olarak dışa aktarma.
-  - Çoklu görsel seçip tek seferde EXIF temizleme, format dönüştürme veya hepsini tek bir **çok sayfalı PDF** dosyasında birleştirme.
+## Why VeilShot?
 
-## İndirme
+Sharing a bank receipt, terminal output, or support screenshot usually forces a bad trade-off: manually scribbling over every number on a phone screen, or uploading private data to a web editor. Worse, standard blur and pixelation filters can be partially reversed with modern ML attacks, and most editors preserve EXIF/GPS metadata.
 
-Hazır **Android ARM64 APK** ve **Windows / macOS / Linux CLI** derlemeleri [Releases](https://github.com/mrt-rgb-droid/veilshot/releases) sayfasında yayınlanır.
+VeilShot solves this locally:
 
-## CLI Kullanımı
+- **Zero network by design:** No HTTP, telemetry, or analytics crates exist anywhere in the workspace. Android release builds strip `android.permission.INTERNET` and disable cloud backups (`allowBackup="false"`).
+- **In-memory processing + `zeroize`:** Raw image buffers and matched secrets are wiped with zeroes (`0x00`) in RAM when processing completes. CLI OCR pipes bytes directly via `stdin`/`stdout` with zero temp files.
+- **Complete EXIF & metadata removal:** Every saved or shared image is re-encoded from raw pixels, stripping GPS coordinates, camera/device identifiers, and timestamps.
+- **Fail-closed validation:** Sensitive data detectors verify IBANs (ISO 13616 Mod-97), card numbers (Luhn), and 11-digit national IDs (TCKN checksum) with OCR typo tolerance (`0`/`O`, `1`/`l`/`I`) so misread numbers are flagged rather than leaked.
+
+---
+
+## Features
+
+### Offline OCR & Automatic Redaction
+- **Android (On-Device ML Kit):** Bundles Google ML Kit Text Recognition v2 directly inside the APK for 100% offline word-level text detection—no internet connection or Play Services download required.
+- **Desktop & CLI (Tesseract):** Runs local Tesseract in memory (`stdin`/`stdout` TSV) with automatic line and word-span bounding boxes.
+- **One-Tap Sensitive Scan:** Automatically locates and masks IBANs, credit/debit cards, national IDs, emails, phone numbers, API keys (`sk-`, `ghp_`, `AIza`, `Bearer`), and optionally currency amounts (`TL`, `₺`, `$`, `€`, `£`).
+
+### Tap-to-Edit Text Replacement
+- Activating **Text Edit (`T`)** highlights every detected text block on the image.
+- Tap any highlighted block (or drag a custom region) to replace the text in place.
+- Automatically samples the **background gradient**, **ink color**, **glyph height (font size)**, **stroke weight (bold/regular)**, and **font style** (`Sans` / `Serif` / `Mono`), with real-time live preview on the canvas.
+
+### Precision Redaction & Markup Tools
+- **Redaction Tools:** Fast Brush (`B`), Freehand Lasso (`L`), Circle/Ellipse (`C`), Rectangle (`R`), and **Spotlight / Invert Mode (`I`)** (black out everything except your selection).
+- **Redaction Styles:** Solid Block (recommended for secrets), Smart Background Fill, Mosaic, and Gaussian Blur (with reversibility warning).
+- **Markup & Editing:** Vector Arrow (`A`), Translucent Highlighter (`H`), Cut & Move (`M`), **Extract Region / Crop (`X`)** (save or share a cropped region as a separate image without altering the original), Hold-to-Compare Original, Undo/Redo, and Zoom (`− / 100% / +`).
+
+### Direct Share, Format Conversion & Batch Mode
+- **Zero-Save Direct Share:** Share edited screenshots straight to WhatsApp, Telegram, or any app via Android's native `FileProvider` share sheet without cluttering your gallery.
+- **Multi-Format Export:** Save in the **same original format** or convert to **PNG**, **JPEG**, **WebP**, **BMP**, **ICO (256×256)**, or single-page **PDF** with adjustable quality. Android 10+ saves via `MediaStore` with zero storage permission prompts.
+- **Batch Mode:** Select multiple images to strip EXIF metadata, resize (`1920px` / `1280px`), batch-convert formats, or merge them into a single **multi-page PDF**.
+
+---
+
+## Download
+
+Prebuilt binaries are published on the [Releases](https://github.com/mrt-rgb-droid/veilshot/releases) page for every tagged version:
+
+| Platform | Artifact | Notes |
+| --- | --- | --- |
+| **Android (ARM64)** | `veilshot-android-arm64.apk` | Signed, zero-network, bundled offline ML Kit OCR |
+| **Linux (x86_64)** | `veilshot-linux-x86_64` | Standalone CLI binary |
+| **Windows (x86_64)** | `veilshot-windows-x86_64.exe` | Standalone CLI binary |
+| **macOS (Apple Silicon)** | `veilshot-macos-arm64` | Standalone CLI binary |
+
+---
+
+## CLI Usage
+
+Building or running from source requires [Rust](https://rustup.rs/) and optionally [Tesseract](https://github.com/tesseract-ocr/tesseract) for automatic CLI OCR.
 
 ```bash
-# Testleri çalıştır
+# Run the full workspace test suite
 cargo test --workspace
 
-# Hassas verileri otomatik sansürle (tutarlar dahil)
+# Auto-redact sensitive data (including currency amounts)
 cargo run --bin veilshot -- redact input.png -o clean.png --hide-amounts
 
-# Klasördeki tüm ekran görüntülerini toplu sansürle
+# Batch-redact an entire folder of screenshots
 cargo run --bin veilshot -- redact-dir ./screenshots -o ./clean_screenshots --hide-amounts
 
-# Ters sansür (yalnızca seçili daireyi görünür bırak)
+# Combine auto OCR with a manual circle redaction (cx,cy,rx,ry)
+cargo run --bin veilshot -- redact input.png -o clean.png --circle 320,180,90,45
+
+# Spotlight mode: hide everything except the selected region
 cargo run --bin veilshot -- redact input.png -o spotlight.png --engine none --invert --circle 320,180,140,80
+
+# Dry-run text scanner (secrets are masked in terminal output by default)
+cargo run --bin veilshot -- scan-text "IBAN: TR33 0006 1005 1978 6457 8413 26" --rules rules/default-patterns.toml
 ```
 
-## Proje Yapısı
+---
+
+## Architecture
 
 ```text
 crates/
-  veilshot-core/   Hassas veri doğrulama, zeroize RAM temizliği, şekil sansürleme
-  veilshot-ocr/    Bellek içi Tesseract TSV ayrıştırıcı
-  veilshot-cli/    Çapraz platform komut satırı aracı
+  veilshot-core/      Validators (Mod-97, Luhn, TCKN), zeroize RAM wiping, pixel redaction, EXIF stripping
+  veilshot-ocr/       In-memory Tesseract stdin/stdout TSV parser and word-span grouping
+  veilshot-cli/       Cross-platform CLI for single-file and batch directory redaction
 apps/
-  veilshot-app/    Çevrimdışı arayüz (UI) + Tauri v2 (Masaüstü & Android)
+  veilshot-app/
+    ui/               Offline HTML5 Canvas editor (OCR text replace, brush, markup, multi-format & batch PDF)
+    src-tauri/        Tauri v2 Rust bridge for Desktop and Android
 scripts/
-  patch-android-manifest.py   Android izin temizliği, ML Kit OCR ve paylaşım köprüsü
-  termux-push.sh              Termux üzerinden tek komutla GitHub & Release yardımcısı
+  patch-android-manifest.py   Strips INTERNET, wires offline ML Kit OCR, FileProvider share, and MediaStore save
+  termux-push.sh              One-command Termux git push and release tag helper
 rules/
-  default-patterns.toml       Özel kural ve yasaklı kelime tanımları
+  default-patterns.toml       Custom regex rules and banned keywords
 ```
 
-## Güvenlik ve Lisans
+---
 
-Güvenlik modeli için [SECURITY.md](SECURITY.md), katkı kuralları için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına göz atabilirsiniz. [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+## Security & Contributing
+
+- Threat model and vulnerability disclosure: [SECURITY.md](SECURITY.md)
+- Adding country-specific validators or rules: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Licensed under the [MIT License](LICENSE).

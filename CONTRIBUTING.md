@@ -1,16 +1,16 @@
-# VeilShot'a Katkıda Bulunma
+# Contributing to VeilShot
 
-VeilShot açık kaynaklı bir gizlilik aracıdır. Katkılarınızı bekliyoruz!
+Contributions are welcome—especially country-specific sensitive data validators, OCR accuracy improvements, and UI polish.
 
-## Yeni Kural / Ülke Formatı Ekleme
+## Adding a Rule or Country Validator
 
-1. `rules/default-patterns.toml` dosyasını açın veya `crates/veilshot-core/src/validators.rs` içine yeni doğrulayıcı ekleyin.
-2. Her yeni kural için en az bir geçerli ve bir geçersiz birim testi yazın.
-3. Göndermeden önce tüm testlerin geçtiğini doğrulayın:
+1. Edit `rules/default-patterns.toml` for custom regex patterns, or add a checksum validator in `crates/veilshot-core/src/validators.rs`.
+2. Include at least one valid and one invalid unit test for every new validator or pattern.
+3. Verify the full workspace test suite before opening a pull request:
    ```bash
    cargo test --workspace
    ```
 
-## Güvenlik Kuralı
+## Hard Security Rule
 
-Pull Request'lerde **hiçbir ağ/HTTP/telemetri kütüphanesi** eklenmemelidir. VeilShot her zaman %100 çevrimdışı kalacaktır.
+Pull requests **must not** introduce any networking, HTTP, analytics, or telemetry dependencies. VeilShot is strictly offline-only.
