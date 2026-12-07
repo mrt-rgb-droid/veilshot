@@ -1,10 +1,14 @@
-name: VeilShot Security & Cross-Platform CI
+name: VeilShot CI
 
 on:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   security-audit:
@@ -19,19 +23,16 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
   test-and-build:
-    name: Build, Unit & E2E Test (${{ matrix.os }})
+    name: Build & E2E Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact_name: veilshot-linux-x86_64
             bin_path: target/release/veilshot
           - os: windows-latest
-            artifact_name: veilshot-windows-x86_64
             bin_path: target/release/veilshot.exe
           - os: macos-latest
-            artifact_name: veilshot-macos-arm64
             bin_path: target/release/veilshot
 
     steps:
@@ -52,7 +53,3 @@ jobs:
           "$BIN" redact-dir e2e_in -o e2e_out --engine demo
           test -s e2e_out/single.png
           test -s e2e_out/sample_clean.png
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact_name }}
-          path: ${{ matrix.bin_path }}

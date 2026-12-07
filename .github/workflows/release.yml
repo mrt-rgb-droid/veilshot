@@ -1,4 +1,4 @@
-name: VeilShot Auto Release (Win / macOS / Linux)
+name: VeilShot Release (Win / macOS / Linux / Android)
 
 on:
   push:
@@ -8,9 +8,13 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-release:
-    name: Package (${{ matrix.os }})
+  build-desktop-cli:
+    name: Package CLI (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -39,3 +43,65 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.asset_name }}
+
+  build-android-apk:
+    name: Package Android APK (ARM64 Release, Zero-Network)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure pre-installed Android SDK & NDK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Setup Rust with Android ARM64 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install Tauri CLI v2
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Initialize Tauri Android & enforce Zero-Network (strip INTERNET)
+        working-directory: apps/veilshot-app/src-tauri
+        run: |
+          cargo tauri android init --ci
+          MANIFEST="gen/android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            sed -i '/android.permission.INTERNET/d' "$MANIFEST"
+          fi
+
+      - name: Build optimized Release APK (arm64)
+        working-directory: apps/veilshot-app/src-tauri
+        run: cargo tauri android build --apk --target aarch64
+
+      - name: Align & sign APK for direct installation
+        working-directory: apps/veilshot-app/src-tauri
+        run: |
+          RAW_APK=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          echo "Built APK: $RAW_APK"
+          ls -lh "$RAW_APK"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
+          keytool -genkeypair -v -keystore release.jks -storepass veilshot123 -keypass veilshot123 \
+            -alias veilshot -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=VeilShot, O=VeilShot, C=TR"
+          "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass pass:veilshot123 \
+            --out veilshot-android-arm64.apk aligned.apk
+          ls -lh veilshot-android-arm64.apk
+
+      - name: Upload Android APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: apps/veilshot-app/src-tauri/veilshot-android-arm64.apk
