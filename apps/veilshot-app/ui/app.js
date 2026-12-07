@@ -905,13 +905,14 @@
       }
     }
 
-    // Write Stage-1 baseline first, then overlay matching crisp local texture from gated donors
-    const outR = new Float32Array(baseR);
-    const outG = new Float32Array(baseG);
-    const outB = new Float32Array(baseB);
+    // Smooth overlapping texture synthesis with tent-weighted accumulation (zero block seams)
+    const accR = new Float32Array(total);
+    const accG = new Float32Array(total);
+    const accB = new Float32Array(total);
+    const accW = new Float32Array(total);
 
     if (donors.length >= 6) {
-      const step = half; // overlapping grid
+      const step = Math.max(2, half - 1);
       for (let py = half; py < wh - half; py += step) {
         for (let px = half; px < ww - half; px += step) {
           const ci = py * ww + px;
@@ -922,30 +923,28 @@
           for (let d = 0; d < donors.length; d++) {
             const dn = donors[d];
             const cDiff = Math.abs(dn.r - tr) + Math.abs(dn.g - tg) + Math.abs(dn.b - tb);
-            if (cDiff > 48) continue; // STRICT color gate: never copy unrelated objects!
+            if (cDiff > 52) continue;
             const dist = Math.hypot(dn.x - px, dn.y - py);
-            const cost = cDiff * 2.2 + dist * 0.35;
+            const cost = cDiff * 2.1 + dist * 0.35;
             if (cost < bestCost) { bestCost = cost; bestD = dn; }
           }
 
           if (bestD) {
-            // Transfer high-frequency texture detail from bestD onto the exact Stage-1 luminance/color!
             for (let dy = -half; dy <= half; dy++) {
               const ty = py + dy, sy = bestD.y + dy;
               if (ty < 1 || ty >= wh - 1) continue;
+              const wy = (half + 1 - Math.abs(dy));
               for (let dx = -half; dx <= half; dx++) {
                 const tx = px + dx, sx = bestD.x + dx;
                 if (tx < 1 || tx >= ww - 1) continue;
                 const ti = ty * ww + tx;
                 if (!target[ti]) continue;
+                const w = wy * (half + 1 - Math.abs(dx));
                 const si = (sy * ww + sx) * 4;
-                // Preserve exact Stage-1 gradient color + add real donor texture residual!
-                const texR = data[si] - bestD.r;
-                const texG = data[si + 1] - bestD.g;
-                const texB = data[si + 2] - bestD.b;
-                outR[ti] = baseR[ti] + texR * 0.85;
-                outG[ti] = baseG[ti] + texG * 0.85;
-                outB[ti] = baseB[ti] + texB * 0.85;
+                accR[ti] += (baseR[ti] + (data[si] - bestD.r) * 0.88) * w;
+                accG[ti] += (baseG[ti] + (data[si + 1] - bestD.g) * 0.88) * w;
+                accB[ti] += (baseB[ti] + (data[si + 2] - bestD.b) * 0.88) * w;
+                accW[ti] += w;
               }
             }
           }
@@ -956,14 +955,30 @@
     for (let i = 0; i < total; i++) {
       if (!target[i]) continue;
       const p = i * 4;
-      data[p] = Math.max(0, Math.min(255, Math.round(outR[i])));
-      data[p + 1] = Math.max(0, Math.min(255, Math.round(outG[i])));
-      data[p + 2] = Math.max(0, Math.min(255, Math.round(outB[i])));
+      const r = accW[i] > 0 ? accR[i] / accW[i] : baseR[i];
+      const g = accW[i] > 0 ? accG[i] / accW[i] : baseG[i];
+      const b = accW[i] > 0 ? accB[i] / accW[i] : baseB[i];
+      data[p] = Math.max(0, Math.min(255, Math.round(r)));
+      data[p + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      data[p + 2] = Math.max(0, Math.min(255, Math.round(b)));
       data[p + 3] = 255;
     }
     wctx.putImageData(imgData, 0, 0);
 
-    // Composite cleanly back to full resolution with soft 2px feathered alpha mask
+    // Build feathered alpha mask directly from the DILATED solver target so 0% edge halo remains!
+    const maskWork = document.createElement('canvas');
+    maskWork.width = ww; maskWork.height = wh;
+    const mwCtx = maskWork.getContext('2d');
+    const mwImg = mwCtx.createImageData(ww, wh);
+    for (let i = 0; i < total; i++) {
+      const p = i * 4;
+      mwImg.data[p] = 255;
+      mwImg.data[p + 1] = 255;
+      mwImg.data[p + 2] = 255;
+      mwImg.data[p + 3] = target[i] ? 255 : 0;
+    }
+    mwCtx.putImageData(mwImg, 0, 0);
+
     const outCanvas = document.createElement('canvas');
     outCanvas.width = rw; outCanvas.height = rh;
     const octx = outCanvas.getContext('2d');
@@ -976,13 +991,11 @@
     fctx.imageSmoothingQuality = 'high';
     fctx.drawImage(workCanvas, 0, 0, ww, wh, 0, 0, rw, rh);
 
-    // Build dilated feathered alpha mask at full ROI resolution
     const alphaMask = document.createElement('canvas');
     alphaMask.width = rw; alphaMask.height = rh;
     const actx = alphaMask.getContext('2d');
-    actx.filter = 'blur(2px)';
-    actx.translate(-rx, -ry);
-    maskDrawerFn(actx);
+    actx.filter = 'blur(2.5px)';
+    actx.drawImage(maskWork, 0, 0, ww, wh, 0, 0, rw, rh);
     actx.filter = 'none';
 
     fctx.globalCompositeOperation = 'destination-in';

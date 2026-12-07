@@ -10,8 +10,8 @@
 5. MainActivity.kt:
    - Receives shared/edited images (ACTION_SEND / ACTION_EDIT) and sends Base64 to WebView.
    - Exposes window.VeilShotAndroid.recognizeText(base64) using 100% offline bundled ML Kit OCR.
-   - Exposes window.VeilShotAndroid.shareImage(base64, mime, filename) using AndroidX ShareCompat
-     + externalCacheDir FileProvider (fixes Huawei HarmonyOS / EMUI / Android 11+ preview & sharing).
+   - Exposes window.VeilShotAndroid.shareImage(base64, mime, filename) using standard Intent.ACTION_SEND
+     + externalCacheDir FileProvider + ClipData + explicit grantUriPermission.
    - Exposes window.VeilShotAndroid.saveImage(base64, mime, filename) via MediaStore (Android 10+ zero-permission).
 """
 
@@ -29,7 +29,6 @@ def patch_manifest(path: Path) -> None:
     elif "<application" in xml and "android:allowBackup=" not in xml:
         xml = xml.replace("<application", '<application android:allowBackup="false"', 1)
 
-    # Android 11+ package visibility for share targets
     queries_block = (
         "    <queries>\n"
         "        <intent>\n"
@@ -144,7 +143,6 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
-import androidx.core.app.ShareCompat
 import androidx.core.content.FileProvider
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -246,7 +244,6 @@ class MainActivity : TauriActivity() {{
         val shareDir = File(baseCache, "shared")
         if (!shareDir.exists()) shareDir.mkdirs()
 
-        // Only prune files older than 10 minutes so active share sheets never race
         val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
         shareDir.listFiles()?.forEach {{ f ->
           if (f.lastModified() < cutoff) f.delete()
@@ -263,17 +260,14 @@ class MainActivity : TauriActivity() {{
           outFile
         )
 
-        val baseSendIntent = ShareCompat.IntentBuilder(this@MainActivity)
-          .setType(resolvedMime)
-          .setStream(uri)
-          .intent
-          .apply {{
-            putExtra(Intent.EXTRA_TITLE, safeName)
-            clipData = ClipData.newUri(contentResolver, safeName, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          }}
+        val baseSendIntent = Intent(Intent.ACTION_SEND).apply {{
+          type = resolvedMime
+          putExtra(Intent.EXTRA_STREAM, uri)
+          putExtra(Intent.EXTRA_TITLE, safeName)
+          clipData = ClipData.newUri(contentResolver, safeName, uri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }}
 
-        // Grant URI read permission to every target activity (Android 11+ & Huawei HarmonyOS)
         try {{
           val resolved = packageManager.queryIntentActivities(baseSendIntent, PackageManager.MATCH_DEFAULT_ONLY)
           for (info in resolved) {{
