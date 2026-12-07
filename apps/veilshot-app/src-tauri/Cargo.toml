@@ -1,6 +1,6 @@
 [package]
 name = "veilshot-app"
-version = "1.3.0"
+version = "1.5.0"
 edition = "2021"
 license = "MIT"
 description = "VeilShot Tauri v2 masaustu ve Android uygulamasi"
@@ -22,7 +22,7 @@ veilshot-ocr = { path = "../../../crates/veilshot-ocr" }
 
 [profile.release]
 opt-level = "z"
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 4
 panic = "abort"
 strip = true

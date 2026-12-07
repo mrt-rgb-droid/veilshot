@@ -20,6 +20,15 @@ pub struct DetectedBox {
     pub masked_preview: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct TextRegionBox {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub text: String,
+}
+
 #[tauri::command]
 fn auto_scan_image(
     image_base64: String,
@@ -62,25 +71,72 @@ fn auto_scan_image(
 }
 
 #[tauri::command]
-fn save_png_bytes(png_base64: String) -> Result<String, String> {
+fn detect_text_regions(image_base64: String) -> Result<Vec<TextRegionBox>, String> {
+    let raw_bytes = base64::engine::general_purpose::STANDARD
+        .decode(image_base64)
+        .map_err(|e| format!("Gorsel base64 cozulemedi: {e}"))?;
+    let sensitive = SensitiveBytes::new(raw_bytes);
+
+    let ocr = TesseractOcrEngine::default();
+    let lines = ocr.recognize(sensitive.as_slice())?;
+
+    let mut regions = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.text.trim().is_empty() || line.bounds.width < 4 || line.bounds.height < 4 {
+            continue;
+        }
+        regions.push(TextRegionBox {
+            x: line.bounds.x,
+            y: line.bounds.y,
+            width: line.bounds.width,
+            height: line.bounds.height,
+            text: line.text,
+        });
+    }
+
+    drop(sensitive);
+    Ok(regions)
+}
+
+fn sanitize_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect();
+    if cleaned.is_empty() || cleaned.starts_with('.') {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("veilshot_{ts}.png")
+    } else {
+        cleaned
+    }
+}
+
+#[tauri::command]
+fn save_image_bytes(image_base64: String, filename: String) -> Result<String, String> {
     let bytes = base64::engine::general_purpose::STANDARD
-        .decode(png_base64)
-        .map_err(|e| format!("PNG verisi cozulemedi: {e}"))?;
+        .decode(image_base64)
+        .map_err(|e| format!("Gorsel verisi cozulemedi: {e}"))?;
 
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let filename = format!("veilshot_{ts}.png");
+    let safe_name = sanitize_filename(&filename);
 
-    let candidates = [
-        PathBuf::from("/storage/emulated/0/Download"),
-        PathBuf::from("/storage/emulated/0/Pictures/VeilShot"),
-    ];
+    let mut candidates = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(PathBuf::from(&home).join("Pictures").join("VeilShot"));
+        candidates.push(PathBuf::from(&home).join("Downloads"));
+    }
+    if let Ok(userprofile) = std::env::var("USERPROFILE") {
+        candidates.push(PathBuf::from(&userprofile).join("Pictures").join("VeilShot"));
+        candidates.push(PathBuf::from(&userprofile).join("Downloads"));
+    }
+    candidates.push(PathBuf::from("/storage/emulated/0/Pictures/VeilShot"));
+    candidates.push(PathBuf::from("/storage/emulated/0/Download"));
 
     for dir in &candidates {
         if dir.exists() || fs::create_dir_all(dir).is_ok() {
-            let target = dir.join(&filename);
+            let target = dir.join(&safe_name);
             if fs::write(&target, &bytes).is_ok() {
                 return Ok(target.to_string_lossy().into_owned());
             }
@@ -90,10 +146,24 @@ fn save_png_bytes(png_base64: String) -> Result<String, String> {
     Err("Cihaz depolama izni gerekiyor; Paylas menusu uzerinden kaydedin.".to_string())
 }
 
+#[tauri::command]
+fn save_png_bytes(png_base64: String) -> Result<String, String> {
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    save_image_bytes(png_base64, format!("veilshot_{ts}.png"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![auto_scan_image, save_png_bytes])
+        .invoke_handler(tauri::generate_handler![
+            auto_scan_image,
+            detect_text_regions,
+            save_image_bytes,
+            save_png_bytes
+        ])
         .run(tauri::generate_context!())
         .expect("VeilShot uygulamasi baslatilamadi");
 }

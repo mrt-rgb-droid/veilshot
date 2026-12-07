@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -32,6 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo build --release --bin veilshot
       - name: Verify binary & rename
@@ -40,6 +42,7 @@ jobs:
           "./${{ matrix.bin_path }}" --version
           cp "${{ matrix.bin_path }}" "${{ matrix.asset_name }}"
       - name: Upload to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.asset_name }}
@@ -56,47 +59,49 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Configure pre-installed Android SDK & NDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          NDK_VER="27.2.12479018"
+          MISSING=()
+          [ -d "$SDK_ROOT/platform-tools" ] || MISSING+=("platform-tools")
+          [ -d "$SDK_ROOT/platforms/android-34" ] || MISSING+=("platforms;android-34")
+          [ -d "$SDK_ROOT/build-tools/34.0.0" ] || MISSING+=("build-tools;34.0.0")
+          [ -d "$SDK_ROOT/ndk/$NDK_VER" ] || MISSING+=("ndk;$NDK_VER")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "${MISSING[@]}"
+          fi
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
 
       - name: Setup Rust with Android ARM64 target
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
-      - name: Cache Tauri CLI binary
-        id: cache-tauri
-        uses: actions/cache@v4
+      - name: Cache Rust Android build artifacts
+        uses: Swatinem/rust-cache@v2
         with:
-          path: ~/.cargo/bin/cargo-tauri
-          key: ${{ runner.os }}-tauri-cli-v2
+          workspaces: "apps/veilshot-app/src-tauri -> target"
+          shared-key: android-arm64-release
 
-      - name: Install Tauri CLI v2
-        if: steps.cache-tauri.outputs.cache-hit != 'true'
-        run: cargo install tauri-cli --version "^2" --locked
+      - name: Install prebuilt Tauri CLI v2 (fast, no compilation)
+        run: |
+          mkdir -p "$HOME/.tauri-cli"
+          npm --prefix "$HOME/.tauri-cli" install --no-audit --no-fund @tauri-apps/cli@2
+          echo "$HOME/.tauri-cli/node_modules/.bin" >> "$GITHUB_PATH"
+          tauri --version
 
-      - name: Cache Rust & Gradle Android build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.gradle/caches
-            apps/veilshot-app/src-tauri/target
-          key: ${{ runner.os }}-android-build-${{ hashFiles('**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-android-build-
-
-      - name: Initialize Tauri Android, strip INTERNET, add Share/Edit screenshot intents
+      - name: Initialize Tauri Android, update launcher icons, strip INTERNET & add bridges
         working-directory: apps/veilshot-app/src-tauri
         run: |
-          cargo tauri android init --ci
+          tauri android init --ci
+          tauri icon icons/icon.png
           MANIFEST="gen/android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i '/android.permission.INTERNET/d' "$MANIFEST"
@@ -105,23 +110,45 @@ jobs:
 
       - name: Build optimized Release APK (arm64)
         working-directory: apps/veilshot-app/src-tauri
-        run: cargo tauri android build --apk --target aarch64
+        run: tauri android build --apk --target aarch64
 
       - name: Align & sign APK for direct installation
         working-directory: apps/veilshot-app/src-tauri
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           RAW_APK=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
           ls -lh "$RAW_APK"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
-          keytool -genkeypair -v -keystore release.jks -storepass veilshot123 -keypass veilshot123 \
-            -alias veilshot -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=VeilShot, O=VeilShot, C=TR"
-          "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass pass:veilshot123 \
-            --out veilshot-android-arm64.apk aligned.apk
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.jks
+            PASS="${KEYSTORE_PASS:-veilshot123}"
+            ALIAS="${KEY_ALIAS:-veilshot}"
+          else
+            PASS="veilshot123"
+            ALIAS="veilshot"
+            keytool -genkeypair -v -keystore release.jks -storepass "$PASS" -keypass "$PASS" \
+              -alias "$ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=VeilShot, O=VeilShot, C=TR"
+          fi
+
+          "$BUILD_TOOLS/apksigner" sign --ks release.jks --ks-pass "pass:$PASS" \
+            --ks-key-alias "$ALIAS" --out veilshot-android-arm64.apk aligned.apk
           ls -lh veilshot-android-arm64.apk
 
       - name: Upload Android APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: apps/veilshot-app/src-tauri/veilshot-android-arm64.apk
+
+      - name: Upload APK artifact (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: veilshot-android-arm64-apk
+          path: apps/veilshot-app/src-tauri/veilshot-android-arm64.apk

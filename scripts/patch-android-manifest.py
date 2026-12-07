@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """Patches generated Tauri Android project:
-1. AndroidManifest.xml: removes INTERNET, sets allowBackup="false", adds ACTION_SEND & ACTION_EDIT
-2. MainActivity.kt: reads shared image URI (ACTION_SEND / ACTION_EDIT) and sends Base64 to WebView
+1. AndroidManifest.xml: removes INTERNET, sets allowBackup="false", adds ACTION_SEND & ACTION_EDIT,
+   and registers a dedicated FileProvider for zero-save direct sharing.
+2. res/xml/veilshot_file_paths.xml: exposes cacheDir/shared/ to FileProvider.
+3. app/build.gradle.kts (or build.gradle): adds bundled offline ML Kit Text Recognition v2.
+4. MainActivity.kt:
+   - Receives shared/edited images (ACTION_SEND / ACTION_EDIT) and sends Base64 to WebView.
+   - Exposes window.VeilShotAndroid.recognizeText(base64) using 100% offline bundled ML Kit OCR.
+   - Exposes window.VeilShotAndroid.shareImage(base64, mime, filename) for instant native Share.
+   - Exposes window.VeilShotAndroid.saveImage(base64, mime, filename) via MediaStore (Android 10+ zero-permission).
 """
 
 import re
@@ -34,7 +41,54 @@ def patch_manifest(path: Path) -> None:
     if "android.intent.action.SEND" not in xml and "</activity>" in xml:
         xml = xml.replace("</activity>", intent_block, 1)
 
+    provider_block = (
+        "        <provider\n"
+        '            android:name="androidx.core.content.FileProvider"\n'
+        '            android:authorities="${applicationId}.veilshot.fileprovider"\n'
+        '            android:exported="false"\n'
+        '            android:grantUriPermissions="true">\n'
+        "            <meta-data\n"
+        '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+        '                android:resource="@xml/veilshot_file_paths" />\n'
+        "        </provider>\n"
+        "    </application>"
+    )
+    if "veilshot.fileprovider" not in xml and "</application>" in xml:
+        xml = xml.replace("</application>", provider_block, 1)
+
     path.write_text(xml, encoding="utf-8")
+
+
+def write_file_paths_xml(manifest_path: Path) -> None:
+    res_xml_dir = manifest_path.parent / "res" / "xml"
+    res_xml_dir.mkdir(parents=True, exist_ok=True)
+    xml_path = res_xml_dir / "veilshot_file_paths.xml"
+    xml_path.write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<paths>\n"
+        '    <cache-path name="shared_images" path="shared/" />\n'
+        "</paths>\n",
+        encoding="utf-8",
+    )
+
+
+def patch_gradle(gen_android_dir: Path) -> None:
+    mlkit_dep_kts = '    implementation("com.google.mlkit:text-recognition:16.0.1")'
+    mlkit_dep_groovy = "    implementation 'com.google.mlkit:text-recognition:16.0.1'"
+
+    for name, dep_line in [("build.gradle.kts", mlkit_dep_kts), ("build.gradle", mlkit_dep_groovy)]:
+        gradle_file = gen_android_dir / "app" / name
+        if not gradle_file.exists():
+            continue
+        content = gradle_file.read_text(encoding="utf-8")
+        if "com.google.mlkit:text-recognition" in content:
+            return
+        if "dependencies {" in content:
+            content = content.replace("dependencies {", f"dependencies {{\n{dep_line}", 1)
+        else:
+            content += f"\ndependencies {{\n{dep_line}\n}}\n"
+        gradle_file.write_text(content, encoding="utf-8")
+        return
 
 
 def patch_main_activity(gen_android_dir: Path) -> None:
@@ -48,12 +102,26 @@ def patch_main_activity(gen_android_dir: Path) -> None:
 
     kotlin_code = f"""package {pkg}
 
+import android.content.ContentValues
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Base64
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.core.content.FileProvider
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 class MainActivity : TauriActivity() {{
   private var pendingImageDataUrl: String? = null
@@ -74,7 +142,149 @@ class MainActivity : TauriActivity() {{
   override fun onWebViewCreate(webView: WebView) {{
     super.onWebViewCreate(webView)
     tauriWebView = webView
-    webView.postDelayed({{ deliverPendingImage() }}, 700)
+    webView.addJavascriptInterface(VeilShotAndroidBridge(), "VeilShotAndroid")
+    webView.postDelayed({{ deliverPendingImage() }}, 600)
+  }}
+
+  inner class VeilShotAndroidBridge {{
+    @JavascriptInterface
+    fun isAvailable(): Boolean = true
+
+    @JavascriptInterface
+    fun recognizeText(base64Data: String): String {{
+      var bitmap: android.graphics.Bitmap? = null
+      val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+      return try {{
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+          ?: return "[]"
+        val image = InputImage.fromBitmap(bitmap, 0)
+        val result = Tasks.await(recognizer.process(image), 15, TimeUnit.SECONDS)
+
+        val out = JSONArray()
+        for (block in result.textBlocks) {{
+          for (line in block.lines) {{
+            val box = line.boundingBox ?: continue
+            val text = line.text.trim()
+            if (text.isEmpty() || box.width() < 4 || box.height() < 4) continue
+
+            val wordsArr = JSONArray()
+            for (el in line.elements) {{
+              val eBox = el.boundingBox ?: continue
+              val wObj = JSONObject()
+              wObj.put("x", eBox.left.coerceAtLeast(0))
+              wObj.put("y", eBox.top.coerceAtLeast(0))
+              wObj.put("width", eBox.width().coerceAtLeast(1))
+              wObj.put("height", eBox.height().coerceAtLeast(1))
+              wObj.put("text", el.text)
+              wordsArr.put(wObj)
+            }}
+
+            val obj = JSONObject()
+            obj.put("x", box.left.coerceAtLeast(0))
+            obj.put("y", box.top.coerceAtLeast(0))
+            obj.put("width", box.width().coerceAtLeast(1))
+            obj.put("height", box.height().coerceAtLeast(1))
+            obj.put("text", text)
+            obj.put("words", wordsArr)
+            out.put(obj)
+          }}
+        }}
+        out.toString()
+      }} catch (_: Exception) {{
+        "[]"
+      }} finally {{
+        try {{ recognizer.close() }} catch (_: Exception) {{}}
+        try {{ bitmap?.recycle() }} catch (_: Exception) {{}}
+      }}
+    }}
+
+    @JavascriptInterface
+    fun shareImage(base64Data: String, mimeType: String, fileName: String): String {{
+      return try {{
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        val shareDir = File(cacheDir, "shared")
+        if (!shareDir.exists()) shareDir.mkdirs()
+        shareDir.listFiles()?.forEach {{ it.delete() }}
+
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val outFile = File(shareDir, if (safeName.isNotEmpty()) safeName else "veilshot.png")
+        outFile.writeBytes(bytes)
+
+        val uri = FileProvider.getUriForFile(
+          this@MainActivity,
+          "${{packageName}}.veilshot.fileprovider",
+          outFile
+        )
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {{
+          type = mimeType.ifEmpty {{ "image/png" }}
+          putExtra(Intent.EXTRA_STREAM, uri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }}
+        val chooser = Intent.createChooser(sendIntent, "VeilShot ile Paylaş")
+        runOnUiThread {{
+          startActivity(chooser)
+        }}
+        "OK"
+      }} catch (e: Exception) {{
+        "ERR:" + (e.message ?: "Paylaşım başlatılamadı")
+      }}
+    }}
+
+    @JavascriptInterface
+    fun saveImage(base64Data: String, mimeType: String, fileName: String): String {{
+      return try {{
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifEmpty {{ "veilshot.png" }}
+        val resolvedMime = mimeType.ifEmpty {{ "image/png" }}
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {{
+          val isImage = resolvedMime.startsWith("image/") && resolvedMime != "image/x-icon"
+          val collection = if (isImage) {{
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+          }} else {{
+            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+          }}
+          val relPath = if (isImage) {{
+            Environment.DIRECTORY_PICTURES + "/VeilShot"
+          }} else {{
+            Environment.DIRECTORY_DOWNLOADS + "/VeilShot"
+          }}
+
+          val values = ContentValues().apply {{
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+          }}
+
+          val resolver = contentResolver
+          val itemUri = resolver.insert(collection, values)
+            ?: return "ERR:MediaStore kaydı oluşturulamadı"
+
+          resolver.openOutputStream(itemUri)?.use {{ it.write(bytes) }}
+            ?: return "ERR:Dosya yazılamadı"
+
+          values.clear()
+          values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+          resolver.update(itemUri, values, null, null)
+          "OK:$relPath/$safeName"
+        }} else {{
+          @Suppress("DEPRECATION")
+          val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+            "VeilShot"
+          )
+          if (!dir.exists()) dir.mkdirs()
+          val outFile = File(dir, safeName)
+          outFile.writeBytes(bytes)
+          "OK:" + outFile.absolutePath
+        }}
+      }} catch (e: Exception) {{
+        "ERR:" + (e.message ?: "Kaydetme hatası")
+      }}
+    }}
   }}
 
   private fun extractSharedImage(intent: Intent?) {{
@@ -117,5 +327,7 @@ if __name__ == "__main__":
         sys.exit("Usage: patch-android-manifest.py <path-to-AndroidManifest.xml>")
     manifest_path = Path(sys.argv[1])
     patch_manifest(manifest_path)
+    write_file_paths_xml(manifest_path)
     gen_dir = manifest_path.parent.parent.parent.parent
+    patch_gradle(gen_dir)
     patch_main_activity(gen_dir)

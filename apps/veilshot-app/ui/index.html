@@ -9,19 +9,30 @@
 <body>
   <header>
     <div class="brand">
-      <span class="brand-dot"></span>
+      <svg class="brand-logo" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
+        <path d="M7.2 12c1.4-2.2 3.1-3.3 4.8-3.3 1.7 0 3.4 1.1 4.8 3.3-1.4 2.2-3.1 3.3-4.8 3.3-1.7 0-3.4-1.1-4.8-3.3z"/>
+        <line x1="6" y1="18" x2="18" y2="6" class="brand-slash"/>
+      </svg>
       <span>VeilShot</span>
     </div>
     <div class="actions">
-      <label class="btn" for="fileInput">
+      <label class="btn" for="fileInput" title="Cihazdan görsel aç">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         Aç
       </label>
       <input id="fileInput" class="sr-only" type="file" accept="image/*" />
+      <button id="batchBtn" title="Birden fazla görseli toplu dönüştür veya PDF yap">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="13" height="13" rx="2"/><path d="M8 21h11a2 2 0 0 0 2-2V8"/></svg>
+        Toplu
+      </button>
       <button id="pasteBtn" title="Panodan Yapıştır (Ctrl+V)">Yapıştır</button>
-      <button id="closeBtn" disabled title="Görseli kapat ve boş sayfaya dön">Kapat</button>
-      <button id="autoScanBtn" style="display:none;" disabled>OCR Tara</button>
-      <button id="downloadBtn" class="primary" disabled>
+      <button id="closeBtn" disabled title="Görseli kapat">Kapat</button>
+      <button id="shareBtn" disabled title="Kaydetmeden doğrudan paylaş">
+        <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+        Paylaş
+      </button>
+      <button id="downloadBtn" class="primary" disabled title="Format seçerek kaydet">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         Kaydet
       </button>
@@ -29,7 +40,11 @@
   </header>
 
   <div class="toolbar">
-    <button class="tool active" data-tool="lasso" title="Serbest Çizim (L)">
+    <button class="tool active" data-tool="brush" title="Hızlı Sansür Fırçası (B)">
+      <svg viewBox="0 0 24 24"><path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
+      Fırça
+    </button>
+    <button class="tool" data-tool="lasso" title="Serbest Çizim (L)">
       <svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/></svg>
       Serbest
     </button>
@@ -42,59 +57,203 @@
       Kutu
     </button>
     <div class="sep"></div>
-    <button class="tool" data-tool="move" title="Kes & Taşı (M)">
+    <button class="tool" data-tool="arrow" title="Ok İşaretleyici (A)">
+      <svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/></svg>
+      Ok
+    </button>
+    <button class="tool" data-tool="highlight" title="Fosforlu Vurgu (H)">
+      <svg viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
+      Vurgu
+    </button>
+    <div class="sep"></div>
+    <button class="tool" data-tool="move" title="Kes &amp; Taşı (M)">
       <svg viewBox="0 0 24 24"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
       Kes &amp; Taşı
     </button>
-    <button class="tool" data-tool="text" title="Yazı Değiştir (T)">
+    <button class="tool" data-tool="text" title="OCR Metin Düzenle (T)">
       <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
       Metin Düzenle
     </button>
+    <button class="tool" data-tool="crop" title="Parça Kaydet / Kırp (X)">
+      <svg viewBox="0 0 24 24"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></svg>
+      Parça Kaydet
+    </button>
     <div class="sep"></div>
     <button id="invertBtn" title="Ters Sansür (I)">Ters Sansür</button>
-    <button id="amountsBtn" style="display:none;">Tutarları Gizle</button>
+    <button id="autoScanBtn" style="display:none;" disabled title="IBAN, TCKN, Kart ve e-postaları OCR ile otomatik sansürle">OCR Sansür</button>
+    <button id="amountsBtn" style="display:none;" title="Para tutarlarını da gizle">Tutarlar</button>
     <select id="styleSelect" aria-label="Sansür stili">
       <option value="solid">Düz Blok</option>
       <option value="smart">Akıllı Dolgu</option>
       <option value="mosaic">Mozaik</option>
+      <option value="blur">Bulanık</option>
     </select>
     <div class="sep"></div>
     <button id="undoBtn" title="Geri Al (Ctrl+Z)">Geri Al</button>
     <button id="redoBtn" title="Yinele (Ctrl+Y)">Yinele</button>
     <button id="compareBtn" title="Basılı tutarak orijinali gör">Orijinal</button>
     <button id="clearBtn">Temizle</button>
+    <div class="sep"></div>
+    <div class="zoom-group" aria-label="Yakınlaştırma">
+      <button id="zoomOutBtn" title="Uzaklaştır">−</button>
+      <button id="zoomResetBtn" title="Ekrana sığdır">100%</button>
+      <button id="zoomInBtn" title="Yakınlaştır">+</button>
+    </div>
   </div>
 
-  <div id="textBar" class="text-bar">
-    <input id="textInput" type="text" placeholder="Yeni metni yazın..." />
-    <select id="fontFamilySelect" title="Yazı tipi">
+  <!-- Brush / Arrow / Highlight Options Bar -->
+  <div id="drawBar" class="context-bar" style="display:flex;">
+    <span class="bar-label">Kalınlık: <strong id="strokeSizeVal">28</strong></span>
+    <input id="strokeSizeInput" type="range" min="6" max="90" value="28" style="width:110px;" />
+    <div id="drawColors" class="swatch-row" style="display:none;">
+      <button class="swatch-dot active" data-color="#ef4444" style="background:#ef4444" title="Kırmızı"></button>
+      <button class="swatch-dot" data-color="#facc15" style="background:#facc15" title="Sarı"></button>
+      <button class="swatch-dot" data-color="#10b981" style="background:#10b981" title="Yeşil"></button>
+      <button class="swatch-dot" data-color="#38bdf8" style="background:#38bdf8" title="Mavi"></button>
+      <button class="swatch-dot" data-color="#f4f4f5" style="background:#f4f4f5" title="Beyaz"></button>
+    </div>
+  </div>
+
+  <!-- Text Edit Bar -->
+  <div id="textBar" class="context-bar">
+    <input id="textInput" type="text" placeholder="Yeni metni yazın..." autocomplete="off" />
+    <select id="fontFamilySelect" title="Yazı tipi (otomatik tahmin edilir)">
       <option value="sans">Sans</option>
-      <option value="serif">Serif (Afiş/Kitap)</option>
-      <option value="mono">Mono (Kod/IBAN)</option>
+      <option value="serif">Serif</option>
+      <option value="mono">Mono</option>
     </select>
-    <button id="boldToggleBtn" class="active" title="Kalın"><b>B</b></button>
-    <input id="fontSizeInput" type="number" min="10" max="160" value="24" style="width:64px;" title="Boyut" />
-    <input id="textColorInput" type="color" value="#111113" style="width:34px; height:32px; padding:2px; background:var(--bg); border:1px solid var(--border); border-radius:6px;" title="Yazı rengi (otomatik algılanır)" />
+    <button id="boldToggleBtn" title="Kalın (otomatik algılanır)"><b>B</b></button>
+    <button id="italicToggleBtn" title="İtalik"><i>I</i></button>
+    <select id="textAlignSelect" title="Hizalama">
+      <option value="left">Sol</option>
+      <option value="center">Orta</option>
+      <option value="right">Sağ</option>
+    </select>
+    <input id="fontSizeInput" type="number" min="8" max="200" value="24" style="width:62px;" title="Yazı boyutu (px)" />
+    <input id="textColorInput" type="color" value="#111113" class="color-swatch" title="Yazı rengi (otomatik algılanır)" />
+    <button id="rescanTextBtn" title="Görseldeki yazıları yeniden tara">Yeniden Tara</button>
     <button id="applyTextBtn" class="primary">Uygula</button>
     <button id="cancelTextBtn">İptal</button>
   </div>
 
+  <!-- Crop / Extract Bar -->
+  <div id="cropBar" class="context-bar">
+    <span id="cropInfo" class="badge">0 × 0 px</span>
+    <button id="saveCropBtn" class="primary">Parçayı Kaydet</button>
+    <button id="shareCropBtn">Parçayı Paylaş</button>
+    <button id="applyCropBtn">Görseli Buna Kırp</button>
+    <button id="cancelCropBtn">İptal</button>
+  </div>
+
   <div id="warnBar" class="warn-bar">
-    Mozaik yapay zeka ile kısmen geri çözülebilir. Hassas veriler için Düz Blok önerilir.
+    Mozaik ve bulanıklaştırma yapay zeka ile kısmen geri çözülebilir. Hassas veriler için Düz Blok önerilir.
   </div>
 
   <main id="dropArea">
     <div id="emptyState" class="dropzone">
-      <strong style="color:var(--text); font-size:0.92rem;">Görsel açın veya yapıştırın</strong>
-      <p>Üstten <b>Aç</b> ile görsel seçin, Android'de <b>Paylaş -&gt; VeilShot</b> yapın ya da masaüstünde <b>Ctrl+V</b> ile yapıştırın.</p>
+      <strong style="color:var(--text); font-size:0.94rem;">Görsel açın veya yapıştırın</strong>
+      <p>Üstten <b>Aç</b> ile görsel seçin, <b>Toplu</b> ile çoklu dönüştürme yapın, Android'de <b>Paylaş -&gt; VeilShot</b> kullanın ya da <b>Ctrl+V</b> ile yapıştırın.</p>
     </div>
-    <canvas id="canvas"></canvas>
+    <div id="canvasStage" class="canvas-stage">
+      <canvas id="canvas"></canvas>
+    </div>
   </main>
 
   <footer>
     <span id="statusText">Hazır</span>
-    <span>Çevrimdışı • EXIF Temiz</span>
+    <span id="metaText">Çevrimdışı • EXIF Temiz</span>
   </footer>
+
+  <!-- Export / Format Conversion Modal -->
+  <div id="exportModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="exportModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="exportModalTitle">Görseli Kaydet</h2>
+        <button id="closeExportModalBtn" class="icon-btn" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Dosya Formatı</span>
+          <select id="exportFormatSelect">
+            <option value="same">Aynı Format (PNG)</option>
+            <option value="image/png">PNG (.png — Kayıpsız)</option>
+            <option value="image/jpeg">JPEG (.jpg — Küçük Boyut)</option>
+            <option value="image/webp">WebP (.webp — Modern &amp; Hafif)</option>
+            <option value="image/bmp">BMP (.bmp — Sıkıştırmasız)</option>
+            <option value="image/x-icon">ICO (.ico — 256×256 Simge)</option>
+            <option value="application/pdf">PDF (.pdf — Tek Sayfa Belge)</option>
+          </select>
+        </label>
+
+        <label class="field" id="qualityField" style="display:none;">
+          <span>Kalite: <strong id="qualityVal">92%</strong></span>
+          <input id="exportQualityInput" type="range" min="50" max="100" value="92" />
+        </label>
+
+        <label class="field">
+          <span>Dosya Adı</span>
+          <input id="exportNameInput" type="text" value="veilshot_clean" />
+        </label>
+
+        <div id="exportHint" class="export-hint">EXIF ve konum verileri otomatik temizlenir.</div>
+      </div>
+      <div class="modal-footer">
+        <button id="modalShareBtn">Paylaş</button>
+        <button id="modalSaveBtn" class="primary">Kaydet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Batch Processing Modal -->
+  <div id="batchModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="batchModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="batchModalTitle">Toplu İşlem (EXIF Temizle &amp; Dönüştür)</h2>
+        <button id="closeBatchModalBtn" class="icon-btn" aria-label="Kapat">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="batch-picker-row">
+          <label class="btn" for="batchFileInput">Görselleri Seç</label>
+          <input id="batchFileInput" class="sr-only" type="file" accept="image/*" multiple />
+          <span id="batchCountText" class="bar-label">Henüz görsel seçilmedi</span>
+        </div>
+
+        <div id="batchFileList" class="batch-list"></div>
+
+        <label class="field">
+          <span>Çıktı Formatı</span>
+          <select id="batchFormatSelect">
+            <option value="same">Aynı Format (EXIF Temizle)</option>
+            <option value="image/jpeg">JPEG (.jpg)</option>
+            <option value="image/webp">WebP (.webp)</option>
+            <option value="image/png">PNG (.png)</option>
+            <option value="image/bmp">BMP (.bmp)</option>
+            <option value="application/pdf">Tek Çok Sayfalı PDF (.pdf)</option>
+          </select>
+        </label>
+
+        <label class="field" id="batchQualityField" style="display:none;">
+          <span>Kalite: <strong id="batchQualityVal">90%</strong></span>
+          <input id="batchQualityInput" type="range" min="50" max="100" value="90" />
+        </label>
+
+        <label class="field">
+          <span>Maksimum Genişlik</span>
+          <select id="batchResizeSelect">
+            <option value="0">Orijinal Boyut</option>
+            <option value="1920">1920 px (Full HD)</option>
+            <option value="1280">1280 px (Hafif)</option>
+          </select>
+        </label>
+
+        <div id="batchStatusText" class="export-hint">Seçilen tüm görsellerin EXIF verisi cihaz içinde temizlenir.</div>
+      </div>
+      <div class="modal-footer">
+        <button id="batchSharePdfBtn" style="display:none;" disabled>PDF Paylaş</button>
+        <button id="batchRunBtn" class="primary" disabled>Tümünü İşle &amp; Kaydet</button>
+      </div>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>
