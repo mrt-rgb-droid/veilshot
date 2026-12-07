@@ -11,9 +11,13 @@ fi
 git config user.name "İsmail Taha Kaya"
 git config user.email "ismailtahakaya66@gmail.com"
 git branch -M main
-git add .
+
+# Eski kisisel rehber dosyasi varsa repodan temizle
+rm -f GITHUB_YAYIN_REHBERI.md
+
+git add -A
 if ! git diff --cached --quiet; then
-  git commit -m "feat: VeilShot v1.0.0"
+  git commit -m "feat: VeilShot v1.1.0 (batch redact-dir, E2E CI, Android APK workflow, demo visual)"
 else
   echo "Yeni degisiklik yok, mevcut commit kullaniliyor."
 fi
@@ -32,12 +36,12 @@ else
   git push -u origin main
 fi
 
-echo "=== [4/4] v1.0.0 surum etiketi gonderiliyor ==="
-if ! git rev-parse "v1.0.0" >/dev/null 2>&1; then
-  git tag v1.0.0
+echo "=== [4/4] v1.1.0 surum etiketi gonderiliyor ==="
+if ! git rev-parse "v1.1.0" >/dev/null 2>&1; then
+  git tag v1.1.0
 fi
-git push origin v1.0.0
+git push origin v1.1.0
 
 echo ""
-echo "TAMAMLANDI! GitHub sayfan:"
+echo "TAMAMLANDI! GitHub sayfan ve Actions/Releases:"
 echo "  https://github.com/mrt-rgb-droid/veilshot"

@@ -19,7 +19,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
   test-and-build:
-    name: Build & Test (${{ matrix.os }})
+    name: Build, Unit & E2E Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -37,8 +37,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace
-      - run: cargo build --release --bin veilshot
+      - name: Unit tests
+        run: cargo test --workspace
+      - name: Release build
+        run: cargo build --release --bin veilshot
+      - name: End-to-end binary verification
+        shell: bash
+        run: |
+          BIN="./${{ matrix.bin_path }}"
+          "$BIN" scan-text "IBAN: TR33 0006 1005 1978 6457 8413 26, Bakiye: 12.450,00 TL" --hide-amounts
+          mkdir -p e2e_in e2e_out
+          "$BIN" generate-demo e2e_in/sample.png
+          "$BIN" redact e2e_in/sample.png -o e2e_out/single.png --engine none --invert --circle 200,110,120,45
+          "$BIN" redact-dir e2e_in -o e2e_out --engine demo
+          test -s e2e_out/single.png
+          test -s e2e_out/sample_clean.png
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}

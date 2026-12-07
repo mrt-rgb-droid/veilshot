@@ -30,10 +30,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
       - run: cargo build --release --bin veilshot
-      - name: Dosyayi isimlendir
+      - name: Verify binary & rename
         shell: bash
-        run: cp "${{ matrix.bin_path }}" "${{ matrix.asset_name }}"
-      - name: GitHub Release'e yukle
+        run: |
+          "./${{ matrix.bin_path }}" --version
+          cp "${{ matrix.bin_path }}" "${{ matrix.asset_name }}"
+      - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.asset_name }}

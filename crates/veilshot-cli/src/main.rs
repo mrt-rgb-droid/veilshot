@@ -1,8 +1,8 @@
-//! VeilShot CLI — Otomatik OCR + Manuel Kutu/Yuvarlak + Ters Sansur (Spotlight) + Bakiye Gizleyici.
+//! VeilShot CLI — Otomatik OCR + Manuel Kutu/Yuvarlak + Ters Sansur + Toplu Klasor Sansurleme.
 
 use clap::{Parser, Subcommand, ValueEnum};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use veilshot_core::{
     generate_demo_png, redact_shapes_and_zeroize, Detector, Profile, Rect, RedactionMode,
     RedactionShape, RedactionStyle, RulesConfig, SensitiveBytes,
@@ -58,7 +58,7 @@ enum Commands {
         #[arg(long, default_value_t = false)]
         show_raw: bool,
     },
-    /// Otomatik OCR + manuel kutu/yuvarlak + ters sansur (Spotlight) ile gorseli sansurler
+    /// Tek bir ekran goruntusunu sansurler (OCR + manuel kutu/yuvarlak + ters sansur)
     Redact {
         input: PathBuf,
         #[arg(short, long)]
@@ -71,20 +71,36 @@ enum Commands {
         profile: CliProfile,
         #[arg(long)]
         rules: Option<PathBuf>,
-        /// Para tutarlarini / bakiyeleri de gizle
         #[arg(long, default_value_t = false)]
         hide_amounts: bool,
-        /// Ters Sansur (Spotlight): Sadece secili alanlari acik birak, geri kalani karart
         #[arg(long, default_value_t = false)]
         invert: bool,
         #[arg(long, default_value_t = false)]
         strict: bool,
-        /// Manuel dikdortgen kutu (X,Y,W,H)
         #[arg(long = "box", value_name = "X,Y,W,H")]
         boxes: Vec<String>,
-        /// Manuel yuvarlak/oval alan (MerkezX,MerkezY,YaricapX,YaricapY)
         #[arg(long = "circle", value_name = "CX,CY,RX,RY")]
         circles: Vec<String>,
+    },
+    /// Bir klasordeki tum PNG/JPG ekran goruntulerini toplu olarak sansurler
+    RedactDir {
+        /// Girdi klasoru
+        input_dir: PathBuf,
+        /// Cikti klasoru (yoksa otomatik olusturulur)
+        #[arg(short, long)]
+        output_dir: PathBuf,
+        #[arg(long, value_enum, default_value_t = CliOcrEngine::Tesseract)]
+        engine: CliOcrEngine,
+        #[arg(long, value_enum, default_value_t = CliStyle::Solid)]
+        style: CliStyle,
+        #[arg(long, value_enum, default_value_t = CliProfile::Developer)]
+        profile: CliProfile,
+        #[arg(long)]
+        rules: Option<PathBuf>,
+        #[arg(long, default_value_t = false)]
+        hide_amounts: bool,
+        #[arg(long, default_value_t = false)]
+        strict: bool,
     },
     /// Test icin ornek PNG gorseli uretir
     GenerateDemo { output: PathBuf },
@@ -108,7 +124,7 @@ fn to_core_style(s: CliStyle) -> RedactionStyle {
 
 fn build_detector(
     profile: CliProfile,
-    rules_path: Option<PathBuf>,
+    rules_path: Option<&Path>,
     strict: bool,
     hide_amounts: bool,
 ) -> Detector {
@@ -117,7 +133,7 @@ fn build_detector(
         .with_strict_only(strict)
         .with_hide_amounts(hide_amounts || matches!(core_profile, Profile::MaxPrivacy));
     if let Some(path) = rules_path {
-        let cfg = RulesConfig::from_file(&path).unwrap_or_else(|e| {
+        let cfg = RulesConfig::from_file(path).unwrap_or_else(|e| {
             eprintln!("Hata: {e}");
             std::process::exit(1);
         });
@@ -164,6 +180,61 @@ fn parse_ellipse(spec: &str) -> Result<RedactionShape, String> {
     })
 }
 
+fn is_supported_image(path: &Path) -> bool {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) => matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"),
+        None => false,
+    }
+}
+
+fn redact_single_file(
+    input: &Path,
+    output: &Path,
+    engine: CliOcrEngine,
+    style: CliStyle,
+    detector: &Detector,
+    extra_shapes: &[RedactionShape],
+    invert: bool,
+) -> Result<(usize, Vec<String>), String> {
+    let raw_vec = fs::read(input).map_err(|e| format!("{:?} okunamadi: {e}", input))?;
+    let sensitive_buf = SensitiveBytes::new(raw_vec);
+
+    let mut shapes: Vec<RedactionShape> = extra_shapes.to_vec();
+    let mut summary_items: Vec<String> = Vec::new();
+
+    if !invert && !matches!(engine, CliOcrEngine::None) {
+        let lines = match engine {
+            CliOcrEngine::Tesseract => {
+                TesseractOcrEngine::default().recognize(sensitive_buf.as_slice())?
+            }
+            CliOcrEngine::Demo => DemoOcrEngine.recognize(sensitive_buf.as_slice())?,
+            CliOcrEngine::None => Vec::new(),
+        };
+
+        for line in &lines {
+            for f in &detector.scan(&line.text) {
+                shapes.push(RedactionShape::Rect(line.bounds_for_span(f.start, f.end, 6)));
+                summary_items.push(format!(
+                    "{:?} ({:?}): {}",
+                    f.category,
+                    f.confidence,
+                    f.masked_preview()
+                ));
+            }
+        }
+    }
+
+    let mode = if invert {
+        RedactionMode::KeepOnlySelected
+    } else {
+        RedactionMode::HideSelected
+    };
+
+    let clean_png = redact_shapes_and_zeroize(sensitive_buf, &shapes, mode, to_core_style(style))?;
+    fs::write(output, clean_png).map_err(|e| format!("{:?} yazilamadi: {e}", output))?;
+    Ok((shapes.len(), summary_items))
+}
+
 fn main() {
     let cli = Cli::parse();
 
@@ -176,7 +247,7 @@ fn main() {
             strict,
             show_raw,
         } => {
-            let detector = build_detector(profile, rules, strict, hide_amounts);
+            let detector = build_detector(profile, rules.as_deref(), strict, hide_amounts);
             let findings = detector.scan(&text);
 
             if findings.is_empty() {
@@ -212,85 +283,86 @@ fn main() {
             boxes,
             circles,
         } => {
-            let raw_vec = fs::read(&input).unwrap_or_else(|e| {
-                eprintln!("Hata: {:?} okunamadi: {e}", input);
-                std::process::exit(1);
-            });
-            let sensitive_buf = SensitiveBytes::new(raw_vec);
-
-            let mut shapes: Vec<RedactionShape> = Vec::new();
-            let mut summary_items: Vec<String> = Vec::new();
-
+            let mut extra_shapes = Vec::new();
             for spec in &boxes {
-                let r = parse_rect(spec).unwrap_or_else(|e| {
+                extra_shapes.push(RedactionShape::Rect(parse_rect(spec).unwrap_or_else(|e| {
                     eprintln!("Hata: {e}");
                     std::process::exit(1);
-                });
-                shapes.push(RedactionShape::Rect(r));
+                })));
             }
             for spec in &circles {
-                let e = parse_ellipse(spec).unwrap_or_else(|err| {
-                    eprintln!("Hata: {err}");
+                extra_shapes.push(parse_ellipse(spec).unwrap_or_else(|e| {
+                    eprintln!("Hata: {e}");
                     std::process::exit(1);
-                });
-                shapes.push(e);
+                }));
             }
 
-            // Ters sansur degilse ve OCR kapatilmadiysa otomatik OCR'i da ekle
-            if !invert && !matches!(engine, CliOcrEngine::None) {
-                let lines = match engine {
-                    CliOcrEngine::Tesseract => {
-                        TesseractOcrEngine::default().recognize(sensitive_buf.as_slice())
-                    }
-                    CliOcrEngine::Demo => DemoOcrEngine.recognize(sensitive_buf.as_slice()),
-                    CliOcrEngine::None => Ok(Vec::new()),
-                }
-                .unwrap_or_else(|e| {
-                    eprintln!("OCR hatasi: {e}");
-                    std::process::exit(1);
-                });
-
-                let detector = build_detector(profile, rules, strict, hide_amounts);
-                for line in &lines {
-                    for f in &detector.scan(&line.text) {
-                        shapes.push(RedactionShape::Rect(line.bounds_for_span(f.start, f.end, 6)));
-                        summary_items.push(format!(
-                            "{:?} ({:?}): {}",
-                            f.category,
-                            f.confidence,
-                            f.masked_preview()
-                        ));
-                    }
-                }
-            }
-
-            let mode = if invert {
-                RedactionMode::KeepOnlySelected
-            } else {
-                RedactionMode::HideSelected
-            };
-
-            let clean_png =
-                redact_shapes_and_zeroize(sensitive_buf, &shapes, mode, to_core_style(style))
-                    .unwrap_or_else(|e| {
-                        eprintln!("Sansurleme hatasi: {e}");
-                        std::process::exit(1);
-                    });
-
-            fs::write(&output, clean_png).unwrap_or_else(|e| {
-                eprintln!("Hata: {:?} yazilamadi: {e}", output);
+            let detector = build_detector(profile, rules.as_deref(), strict, hide_amounts);
+            let (count, summary) = redact_single_file(
+                &input,
+                &output,
+                engine,
+                style,
+                &detector,
+                &extra_shapes,
+                invert,
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("Hata: {e}");
                 std::process::exit(1);
             });
 
             println!(
-                "Tamamlandi! {} bolge islendi ({:?}), EXIF temizlendi, ham goruntu RAM'den sifirlandi -> {:?}",
-                shapes.len(),
-                mode,
-                output
+                "Tamamlandi! {} bolge islendi, EXIF temizlendi, ham goruntu RAM'den sifirlandi -> {:?}",
+                count, output
             );
-            for item in &summary_items {
+            for item in &summary {
                 println!("  - {item}");
             }
+        }
+        Commands::RedactDir {
+            input_dir,
+            output_dir,
+            engine,
+            style,
+            profile,
+            rules,
+            hide_amounts,
+            strict,
+        } => {
+            fs::create_dir_all(&output_dir).unwrap_or_else(|e| {
+                eprintln!("Cikti klasoru olusturulamadi: {e}");
+                std::process::exit(1);
+            });
+
+            let detector = build_detector(profile, rules.as_deref(), strict, hide_amounts);
+            let entries = fs::read_dir(&input_dir).unwrap_or_else(|e| {
+                eprintln!("Klasor okunamadi ({:?}): {e}", input_dir);
+                std::process::exit(1);
+            });
+
+            let mut processed = 0usize;
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() || !is_supported_image(&path) {
+                    continue;
+                }
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("image");
+                let out_path = output_dir.join(format!("{stem}_clean.png"));
+                match redact_single_file(&path, &out_path, engine, style, &detector, &[], false) {
+                    Ok((count, _)) => {
+                        processed += 1;
+                        println!("  [OK] {:?} -> {:?} ({} bolge)", path, out_path, count);
+                    }
+                    Err(e) => {
+                        eprintln!("  [HATA] {:?}: {e}", path);
+                    }
+                }
+            }
+            println!("Toplu islem bitti: {} gorsel temizlendi.", processed);
         }
         Commands::GenerateDemo { output } => {
             let png = generate_demo_png().expect("demo png");
