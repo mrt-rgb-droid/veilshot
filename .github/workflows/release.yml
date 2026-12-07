@@ -73,13 +73,14 @@ jobs:
       - name: Install Tauri CLI v2
         run: cargo install tauri-cli --version "^2" --locked
 
-      - name: Initialize Tauri Android & enforce Zero-Network (strip INTERNET)
+      - name: Initialize Tauri Android, strip INTERNET, add Share/Edit screenshot intents
         working-directory: apps/veilshot-app/src-tauri
         run: |
           cargo tauri android init --ci
           MANIFEST="gen/android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ]; then
             sed -i '/android.permission.INTERNET/d' "$MANIFEST"
+            python3 ../../../scripts/patch-android-manifest.py "$MANIFEST"
           fi
 
       - name: Build optimized Release APK (arm64)
@@ -90,7 +91,6 @@ jobs:
         working-directory: apps/veilshot-app/src-tauri
         run: |
           RAW_APK=$(find gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          echo "Built APK: $RAW_APK"
           ls -lh "$RAW_APK"
           BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
           "$BUILD_TOOLS/zipalign" -f -p 4 "$RAW_APK" aligned.apk
