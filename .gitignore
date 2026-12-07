@@ -4,6 +4,8 @@
 *.jpg
 *.jpeg
 !assets/*.png
+!apps/veilshot-app/src-tauri/icons/*.png
+scripts/publish-github.sh
 .DS_Store
 .vscode/
 .idea/

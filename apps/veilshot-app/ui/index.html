@@ -3,94 +3,114 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>VeilShot v1.0 — %100 Çevrimdışı Sansürleyici</title>
+  <title>VeilShot</title>
   <style>
     :root {
-      --bg: #0b1120;
-      --panel: #111827;
-      --border: #1f2937;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
-      --accent: #10b981;
-      --warn: #f59e0b;
-      --danger: #ef4444;
+      --bg: #111113;
+      --surface: #18181b;
+      --surface-hover: #27272a;
+      --border: #27272a;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --active-bg: #f4f4f5;
+      --active-fg: #09090b;
+      --warn-bg: #292011;
+      --warn-border: #78350f;
+      --warn-text: #fde68a;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; margin: 0; }
     body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       display: flex;
       flex-direction: column;
-      min-height: 100vh;
+      overflow: hidden;
     }
     header {
-      padding: 12px 16px;
-      background: var(--panel);
+      height: 52px;
+      padding: 0 14px;
+      background: var(--surface);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
+      gap: 10px;
+      flex-shrink: 0;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }
-    .badge {
-      font-size: 0.72rem;
-      background: rgba(16, 185, 129, 0.15);
-      color: var(--accent);
-      border: 1px solid rgba(16, 185, 129, 0.35);
-      padding: 3px 8px;
-      border-radius: 999px;
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 0.95rem;
+      letter-spacing: -0.01em;
     }
+    .brand-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 2px;
+      background: var(--text);
+    }
+    .actions { display: flex; align-items: center; gap: 6px; }
     .toolbar {
-      padding: 10px 14px;
-      background: #0f172a;
+      padding: 8px 14px;
+      background: var(--surface);
       border-bottom: 1px solid var(--border);
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
       align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .sep {
+      width: 1px;
+      height: 20px;
+      background: var(--border);
+      margin: 0 4px;
+      flex-shrink: 0;
     }
     button, label.btn {
-      background: #1e293b;
+      background: transparent;
       color: var(--text);
-      border: 1px solid #334155;
-      border-radius: 8px;
-      padding: 8px 12px;
-      font-size: 0.85rem;
-      font-weight: 600;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 0.82rem;
+      font-weight: 500;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      white-space: nowrap;
+      transition: background 0.12s ease;
     }
+    button:hover:not(:disabled), label.btn:hover { background: var(--surface-hover); }
     button.active, button.primary {
-      background: var(--accent);
-      color: #022c22;
-      border-color: var(--accent);
+      background: var(--active-bg);
+      color: var(--active-fg);
+      border-color: var(--active-bg);
     }
-    button.danger {
-      border-color: rgba(239, 68, 68, 0.5);
-      color: #fca5a5;
-    }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.active:hover, button.primary:hover:not(:disabled) { background: #e4e4e7; }
+    button:disabled { opacity: 0.35; cursor: not-allowed; }
     select {
-      background: #1e293b;
+      background: var(--bg);
       color: var(--text);
-      border: 1px solid #334155;
-      border-radius: 8px;
-      padding: 8px 10px;
-      font-size: 0.85rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.82rem;
     }
+    svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .warn-bar {
       display: none;
-      background: rgba(245, 158, 11, 0.14);
-      color: #fde68a;
-      border-bottom: 1px solid rgba(245, 158, 11, 0.35);
-      padding: 7px 14px;
-      font-size: 0.82rem;
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      border-bottom: 1px solid var(--warn-border);
+      padding: 6px 14px;
+      font-size: 0.78rem;
+      flex-shrink: 0;
     }
     main {
       flex: 1;
@@ -99,81 +119,109 @@
       justify-content: center;
       padding: 16px;
       overflow: auto;
+      background-image: radial-gradient(#27272a 1px, transparent 1px);
+      background-size: 20px 20px;
     }
-    .empty {
+    .dropzone {
       text-align: center;
       color: var(--muted);
-      max-width: 440px;
-      padding: 36px 24px;
-      border: 2px dashed #334155;
-      border-radius: 16px;
+      padding: 32px 28px;
+      border: 1px dashed #3f3f46;
+      border-radius: 10px;
+      background: var(--surface);
+      max-width: 360px;
     }
+    .dropzone p { margin: 8px 0 0; font-size: 0.84rem; line-height: 1.5; }
     canvas {
       max-width: 100%;
-      max-height: 75vh;
-      border-radius: 10px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      max-height: 100%;
+      border-radius: 4px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
       touch-action: none;
       display: none;
       background: #000;
     }
     footer {
-      padding: 8px 14px;
-      font-size: 0.78rem;
+      height: 30px;
+      padding: 0 14px;
+      font-size: 0.74rem;
       color: var(--muted);
-      background: var(--panel);
+      background: var(--surface);
       border-top: 1px solid var(--border);
       display: flex;
+      align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
+      flex-shrink: 0;
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <span>VeilShot v1.0</span>
-      <span class="badge">%100 Çevrimdışı • Sıfır İnternet • EXIF Temiz</span>
+      <span class="brand-dot"></span>
+      <span>VeilShot</span>
     </div>
-    <div style="display:flex; gap:8px; flex-wrap:wrap;">
-      <label class="btn" for="fileInput">Görsel Seç</label>
+    <div class="actions">
+      <label class="btn" for="fileInput">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Aç
+      </label>
       <input id="fileInput" type="file" accept="image/*" style="display:none" />
-      <button id="autoScanBtn" style="display:none;" disabled>Otomatik Tara (OCR)</button>
-      <button id="downloadBtn" class="primary" disabled>Temiz PNG İndir</button>
+      <button id="autoScanBtn" style="display:none;" disabled>OCR Tara</button>
+      <button id="downloadBtn" class="primary" disabled>
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Kaydet (PNG)
+      </button>
     </div>
   </header>
 
   <div class="toolbar">
-    <button class="tool active" data-tool="lasso">Serbest Yuvarlak (Parmak)</button>
-    <button class="tool" data-tool="ellipse">Yuvarlak / Oval</button>
-    <button class="tool" data-tool="rect">Dikdörtgen</button>
-    <button id="invertBtn">Ters Sansür (Spotlight): KAPALI</button>
-    <button id="amountsBtn" style="display:none;">Tutarları Gizle (₺/$/€): KAPALI</button>
-    <select id="styleSelect">
-      <option value="solid">Düz Renk Blok (En Güvenli)</option>
-      <option value="smart">Akıllı Arka Plan Dolgusu</option>
-      <option value="mosaic">Mozaik (Düşük Güvenlik)</option>
+    <button class="tool active" data-tool="lasso" title="Serbest Çizim (L)">
+      <svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/></svg>
+      Serbest
+    </button>
+    <button class="tool" data-tool="ellipse" title="Yuvarlak / Oval (C)">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
+      Yuvarlak
+    </button>
+    <button class="tool" data-tool="rect" title="Dikdörtgen (R)">
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/></svg>
+      Kutu
+    </button>
+    <div class="sep"></div>
+    <button id="invertBtn" title="Ters Sansür (I)">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>
+      Ters Sansür
+    </button>
+    <button id="amountsBtn" style="display:none;">Tutarları Gizle</button>
+    <select id="styleSelect" aria-label="Sansür stili">
+      <option value="solid">Düz Blok</option>
+      <option value="smart">Akıllı Dolgu</option>
+      <option value="mosaic">Mozaik</option>
     </select>
-    <button id="undoBtn">Geri Al</button>
-    <button id="clearBtn" class="danger">Temizle</button>
+    <div class="sep"></div>
+    <button id="undoBtn" title="Geri Al (Ctrl+Z)">
+      <svg viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+      Geri Al
+    </button>
+    <button id="clearBtn" title="Tümünü Temizle">Temizle</button>
   </div>
 
   <div id="warnBar" class="warn-bar">
-    Uyarı: Mozaik yöntemi yapay zeka araçlarıyla kısmen geri çözülebilir. IBAN, TCKN ve şifreler için "Düz Renk Blok" önerilir.
+    Mozaik yapay zeka ile kısmen geri çözülebilir. Hassas veriler için Düz Blok önerilir.
   </div>
 
   <main>
-    <div id="emptyState" class="empty">
-      <h3 style="color:#f3f4f6; margin-top:0;">Ekran Görüntüsünü Seç</h3>
-      <p>Görselin cihazından dışarı çıkmaz. Parmağınla veya fareyle istediğin yeri yuvarlak içine al, kutu çiz ya da Ters Sansür ile sadece göstermek istediğin alanı açık bırak.</p>
+    <div id="emptyState" class="dropzone">
+      <strong style="color:var(--text); font-size:0.92rem;">Görsel seçin</strong>
+      <p>Tüm işlemler cihaz belleğinde yapılır; ağ erişimi yoktur ve EXIF verileri kaydederken silinir.</p>
     </div>
     <canvas id="canvas"></canvas>
   </main>
 
   <footer>
-    <span id="statusText">Hazır — Görsel bekleniyor</span>
-    <span>Çıktı PNG sıfırdan kodlanır (EXIF / GPS tamamen silinir)</span>
+    <span id="statusText">Hazır</span>
+    <span>Çevrimdışı • EXIF Temiz</span>
   </footer>
 
   <script>
@@ -204,12 +252,13 @@
     let drawing = false;
     let currentShape = null;
 
+    function setTool(next) {
+      tool = next;
+      document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === next));
+    }
+
     document.querySelectorAll('.tool').forEach(btn => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.tool').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        tool = btn.dataset.tool;
-      });
+      btn.addEventListener('click', () => setTool(btn.dataset.tool));
     });
 
     styleSelect.addEventListener('change', () => {
@@ -219,25 +268,37 @@
 
     invertBtn.addEventListener('click', () => {
       invertMode = !invertMode;
-      invertBtn.textContent = `Ters Sansür (Spotlight): ${invertMode ? 'AÇIK' : 'KAPALI'}`;
       invertBtn.classList.toggle('active', invertMode);
       render();
     });
 
     amountsBtn.addEventListener('click', () => {
       hideAmounts = !hideAmounts;
-      amountsBtn.textContent = `Tutarları Gizle (₺/$/€): ${hideAmounts ? 'AÇIK' : 'KAPALI'}`;
       amountsBtn.classList.toggle('active', hideAmounts);
     });
 
-    document.getElementById('undoBtn').addEventListener('click', () => {
+    function undo() {
       shapes.pop();
       render();
-    });
+    }
 
+    document.getElementById('undoBtn').addEventListener('click', undo);
     document.getElementById('clearBtn').addEventListener('click', () => {
       shapes = [];
       render();
+    });
+
+    window.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undo();
+      } else if (!e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'l') setTool('lasso');
+        if (k === 'c') setTool('ellipse');
+        if (k === 'r') setTool('rect');
+        if (k === 'i') { invertMode = !invertMode; invertBtn.classList.toggle('active', invertMode); render(); }
+      }
     });
 
     fileInput.addEventListener('change', e => {
@@ -266,7 +327,7 @@
 
     autoScanBtn.addEventListener('click', async () => {
       if (!isTauri || !sourceBase64) return;
-      statusText.textContent = 'Yerel OCR taranıyor...';
+      statusText.textContent = 'OCR taranıyor...';
       try {
         const found = await window.__TAURI_INTERNALS__.invoke('auto_scan_image', {
           imageBase64: sourceBase64,
@@ -277,7 +338,7 @@
           shapes.push({ type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
         });
         render();
-        statusText.textContent = `OCR tamamlandı: ${found.length} hassas alan eklendi`;
+        statusText.textContent = `${found.length} alan bulundu`;
       } catch (err) {
         statusText.textContent = `OCR hatası: ${err}`;
       }
@@ -348,7 +409,7 @@
       ctx.clip();
 
       if (style === 'solid') {
-        ctx.fillStyle = '#0f172a';
+        ctx.fillStyle = '#09090b';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       } else if (style === 'smart') {
         const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(s.type === 'lasso' ? s.points[0].x : s.x0)));
@@ -376,7 +437,7 @@
       const style = styleSelect.value;
 
       if (invertMode && all.length > 0) {
-        ctx.fillStyle = '#0f172a';
+        ctx.fillStyle = '#09090b';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.save();
         ctx.beginPath();
@@ -406,13 +467,13 @@
       if (currentShape) {
         ctx.save();
         tracePath(ctx, currentShape);
-        ctx.strokeStyle = '#10b981';
-        ctx.lineWidth = Math.max(2, canvas.width / 300);
+        ctx.strokeStyle = '#f4f4f5';
+        ctx.lineWidth = Math.max(2, canvas.width / 350);
         ctx.stroke();
         ctx.restore();
       }
 
-      statusText.textContent = `${shapes.length} alan seçildi (${invertMode ? 'Ters Sansür' : 'Gizleme Modu'})`;
+      statusText.textContent = `${shapes.length} alan${invertMode ? ' • Ters Sansür' : ''}`;
     }
 
     downloadBtn.addEventListener('click', () => {
@@ -421,7 +482,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'veilshot_temiz.png';
+        a.download = 'veilshot_clean.png';
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 2000);
       }, 'image/png');
