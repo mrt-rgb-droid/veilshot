@@ -8,7 +8,8 @@
 5. MainActivity.kt:
    - Receives shared/edited images (ACTION_SEND / ACTION_EDIT) and sends Base64 to WebView.
    - Exposes window.VeilShotAndroid.recognizeText(base64) using 100% offline bundled ML Kit OCR.
-   - Exposes window.VeilShotAndroid.shareImage(base64, mime, filename) with ClipData preview + grantUriPermissions.
+   - Exposes window.VeilShotAndroid.shareImage(base64, mime, filename) with explicit grantUriPermission
+     for Huawei/EMUI/HarmonyOS, Samsung, Xiaomi, and Pixel share previews.
    - Exposes window.VeilShotAndroid.saveImage(base64, mime, filename) via MediaStore (Android 10+ zero-permission).
 """
 
@@ -117,6 +118,7 @@ def patch_main_activity(gen_android_dir: Path) -> None:
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -245,15 +247,31 @@ class MainActivity : TauriActivity() {{
           clipData = ClipData.newUri(contentResolver, safeName, uri)
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }}
+
+        // Explicitly grant URI read permission to all receiving apps (fixes Huawei/EMUI/HarmonyOS preview spinner)
+        try {{
+          val resolved = packageManager.queryIntentActivities(sendIntent, PackageManager.MATCH_DEFAULT_ONLY)
+          for (info in resolved) {{
+            val pkgName = info.activityInfo?.packageName ?: continue
+            grantUriPermission(pkgName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }}
+        }} catch (_: Throwable) {{}}
+
         val chooser = Intent.createChooser(sendIntent, safeName).apply {{
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }}
+
         runOnUiThread {{
-          startActivity(chooser)
+          try {{
+            startActivity(chooser)
+          }} catch (_: Throwable) {{
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(chooser)
+          }}
         }}
         "OK"
       }} catch (e: Throwable) {{
-        "ERR:" + (e.message ?: "Paylaşım başlatılamadı")
+        "ERR:" + (e.javaClass.simpleName + ": " + (e.message ?: "Paylaşım başlatılamadı"))
       }}
     }}
 

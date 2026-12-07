@@ -24,16 +24,30 @@
   const zoomResetBtn = document.getElementById('zoomResetBtn');
   const zoomInBtn = document.getElementById('zoomInBtn');
 
-  const drawBar = document.getElementById('drawBar');
+  // Sub-bars for the 6 modes
+  const redactBar = document.getElementById('redactBar');
+  const eraseBar = document.getElementById('eraseBar');
+  const annotateBar = document.getElementById('annotateBar');
+  const layoutBar = document.getElementById('layoutBar');
+  const textBar = document.getElementById('textBar');
+
+  const redactSizeWrap = document.getElementById('redactSizeWrap');
   const strokeSizeInput = document.getElementById('strokeSizeInput');
   const strokeSizeVal = document.getElementById('strokeSizeVal');
+
+  const eraseSizeWrap = document.getElementById('eraseSizeWrap');
+  const eraseSizeInput = document.getElementById('eraseSizeInput');
+  const eraseSizeVal = document.getElementById('eraseSizeVal');
+
+  const annotateSizeInput = document.getElementById('annotateSizeInput');
+  const annotateSizeVal = document.getElementById('annotateSizeVal');
   const drawColors = document.getElementById('drawColors');
 
-  const textBar = document.getElementById('textBar');
   const textInput = document.getElementById('textInput');
   const fontFamilySelect = document.getElementById('fontFamilySelect');
   const boldToggleBtn = document.getElementById('boldToggleBtn');
   const italicToggleBtn = document.getElementById('italicToggleBtn');
+  const shadowToggleBtn = document.getElementById('shadowToggleBtn');
   const textAlignSelect = document.getElementById('textAlignSelect');
   const fontSizeInput = document.getElementById('fontSizeInput');
   const textColorInput = document.getElementById('textColorInput');
@@ -41,7 +55,7 @@
   const applyTextBtn = document.getElementById('applyTextBtn');
   const cancelTextBtn = document.getElementById('cancelTextBtn');
 
-  const cropBar = document.getElementById('cropBar');
+  const cropActions = document.getElementById('cropActions');
   const cropInfo = document.getElementById('cropInfo');
   const saveCropBtn = document.getElementById('saveCropBtn');
   const shareCropBtn = document.getElementById('shareCropBtn');
@@ -79,20 +93,33 @@
     amountsBtn.style.display = 'inline-flex';
   }
 
-  // Multi-document workspace state
   let docs = [];
   let activeDocId = null;
   let nextDocId = 1;
 
+  // Mode & remembered sub-tools
+  let activeMode = 'redact';
+  const modeSubTool = {
+    pan: 'pan',
+    redact: 'brush',
+    erase: 'erase',
+    text: 'text',
+    annotate: 'arrow',
+    layout: 'crop'
+  };
   let tool = 'brush';
+
   let invertMode = false;
   let hideAmounts = false;
   let textBold = false;
   let textItalic = false;
+  let textShadow = false;
   let strokeSize = 28;
+  let eraseSize = 34;
+  let annotateSize = 26;
   let drawColor = '#ef4444';
 
-  // Smooth stage pan & zoom state
+  // Smooth stage pan & zoom
   let zoomLevel = 1;
   let panX = 0;
   let panY = 0;
@@ -102,7 +129,6 @@
   const activePointers = new Map();
   let pinchState = null;
 
-  // Active interaction state
   let peekingOriginal = false;
   let drawing = false;
   let drawingDoc = null;
@@ -159,7 +185,9 @@
   }
 
   function fontStack(kind) {
-    if (kind === 'serif') return 'Georgia, "Times New Roman", serif';
+    if (kind === 'serif') return 'Georgia, "Times New Roman", "Noto Serif", serif';
+    if (kind === 'display') return 'Impact, "Arial Black", "Trebuchet MS", sans-serif';
+    if (kind === 'condensed') return '"Arial Narrow", "Roboto Condensed", "Helvetica Neue", sans-serif';
     if (kind === 'mono') return 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
     return '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif';
   }
@@ -189,7 +217,7 @@
 
   function layoutDocCards() {
     const rect = dropArea.getBoundingClientRect();
-    const maxH = Math.max(180, rect.height - 76);
+    const maxH = Math.max(180, rect.height - 70);
     const maxW = docs.length > 1
       ? Math.max(200, Math.floor((rect.width - 64) / Math.min(docs.length, 2.2)))
       : Math.max(220, rect.width - 56);
@@ -203,9 +231,7 @@
     }
   }
 
-  window.addEventListener('resize', () => {
-    if (docs.length) layoutDocCards();
-  });
+  window.addEventListener('resize', () => { if (docs.length) layoutDocCards(); });
 
   function syncToolbarAvailability() {
     const hasDocs = docs.length > 0;
@@ -227,8 +253,8 @@
   function setActiveDoc(id) {
     if (activeDocId === id) return;
     commitMovePatch();
-    closeTextBar();
-    closeCropBar();
+    closeTextEditor();
+    closeCropSelection();
     activeDocId = id;
     layoutDocCards();
     syncToolbarAvailability();
@@ -239,6 +265,90 @@
     }
   }
 
+  // =========================================================================
+  // 6-MODE GROUPED TOOLBAR LOGIC
+  // =========================================================================
+  function syncSubBars() {
+    redactBar.style.display = activeMode === 'redact' ? 'flex' : 'none';
+    eraseBar.style.display = activeMode === 'erase' ? 'flex' : 'none';
+    annotateBar.style.display = activeMode === 'annotate' ? 'flex' : 'none';
+    layoutBar.style.display = activeMode === 'layout' ? 'flex' : 'none';
+    textBar.style.display = activeMode === 'text' ? 'flex' : 'none';
+
+    redactSizeWrap.style.display = tool === 'brush' ? 'inline-flex' : 'none';
+    eraseSizeWrap.style.display = tool === 'eraseBrush' ? 'inline-flex' : 'none';
+
+    document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === activeMode));
+    document.querySelectorAll('.sub-tool').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
+    dropArea.classList.toggle('pan-mode', tool === 'pan');
+  }
+
+  function setMode(mode, explicitSubTool) {
+    commitMovePatch();
+    closeTextEditor();
+    closeCropSelection();
+    activeMode = mode;
+    if (explicitSubTool) modeSubTool[mode] = explicitSubTool;
+    tool = modeSubTool[mode] || mode;
+    syncSubBars();
+
+    if (tool === 'highlight' && drawColor === '#ef4444') {
+      const yellow = drawColors.querySelector('[data-color="#facc15"]');
+      if (yellow) yellow.click();
+    }
+
+    if (tool === 'pan') setStatus('Gezin: Boyama yapmadan sahneyi sürükleyip gezebilirsiniz');
+    else if (tool === 'brush') setStatus('Sansür Fırçası: Gizlemek istediğiniz yerin üstünden geçin');
+    else if (tool === 'erase') setStatus('Logo / Nesne Kaldır: Temizlemek istediğiniz nesneyi çember içine alın');
+    else if (tool === 'eraseBrush') setStatus('Logo / Nesne Kaldır: Temizlemek istediğiniz nesneyi boyayın');
+    else if (tool === 'arrow') setStatus('Ok: Başlangıçtan hedefe sürükleyin');
+    else if (tool === 'highlight') setStatus('Fosforlu Vurgu: Önemli satırların üstünden geçin');
+    else if (tool === 'move') setStatus('Kes & Taşı: Taşımak istediğiniz alanı seçin');
+    else if (tool === 'crop') setStatus('Parça Kaydet: Ayrı kaydetmek veya kırpmak istediğiniz alanı çizin');
+    else if (tool === 'text') {
+      if (getActiveDoc()) scanTextRegions(false);
+      else setStatus('Metin Düzenle: Önce bir görsel açın');
+    } else {
+      setStatus('Hazır');
+    }
+    renderAll();
+  }
+
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+
+  document.querySelectorAll('.sub-tool').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const t = btn.dataset.tool;
+      modeSubTool[activeMode] = t;
+      setMode(activeMode, t);
+    });
+  });
+
+  strokeSizeInput.addEventListener('input', () => {
+    strokeSize = parseInt(strokeSizeInput.value, 10) || 28;
+    strokeSizeVal.textContent = String(strokeSize);
+  });
+
+  eraseSizeInput.addEventListener('input', () => {
+    eraseSize = parseInt(eraseSizeInput.value, 10) || 34;
+    eraseSizeVal.textContent = String(eraseSize);
+  });
+
+  annotateSizeInput.addEventListener('input', () => {
+    annotateSize = parseInt(annotateSizeInput.value, 10) || 26;
+    annotateSizeVal.textContent = String(annotateSize);
+  });
+
+  drawColors.querySelectorAll('.swatch-dot').forEach(dot => {
+    dot.addEventListener('click', () => {
+      drawColor = dot.dataset.color;
+      drawColors.querySelectorAll('.swatch-dot').forEach(d => d.classList.toggle('active', d === dot));
+    });
+  });
+
+  // Zoom & Pan controls
   zoomInBtn.addEventListener('click', () => {
     if (!docs.length) return;
     zoomLevel = Math.min(6, +(zoomLevel * 1.25).toFixed(2));
@@ -253,7 +363,6 @@
 
   zoomResetBtn.addEventListener('click', resetViewport);
 
-  // Wheel zoom on desktop
   dropArea.addEventListener('wheel', e => {
     if (!docs.length) return;
     e.preventDefault();
@@ -262,7 +371,6 @@
     updateStageTransform();
   }, { passive: false });
 
-  // Stage Pan & 2-Finger Pinch-to-Zoom / Pan (works everywhere on dropArea!)
   function isPanActive(ev) {
     return tool === 'pan' || spacePressed || (ev && ev.button === 1);
   }
@@ -271,9 +379,7 @@
     if (!docs.length) return;
     activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
 
-    // 2-finger pinch & pan on touchscreens!
     if (activePointers.size === 2) {
-      // Cancel any accidental single-finger drawing stroke
       drawing = false;
       currentOp = null;
       if (drawingDoc) renderDoc(drawingDoc);
@@ -305,7 +411,6 @@
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
       const midX = (pts[0].x + pts[1].x) / 2;
       const midY = (pts[0].y + pts[1].y) / 2;
-
       zoomLevel = Math.max(0.25, Math.min(6, +(pinchState.startZoom * (dist / pinchState.dist)).toFixed(3)));
       panX = Math.round(pinchState.startPanX + (midX - pinchState.midX));
       panY = Math.round(pinchState.startPanY + (midY - pinchState.midY));
@@ -332,57 +437,7 @@
   dropArea.addEventListener('pointerup', endStagePointer);
   dropArea.addEventListener('pointercancel', endStagePointer);
 
-  strokeSizeInput.addEventListener('input', () => {
-    strokeSize = parseInt(strokeSizeInput.value, 10) || 28;
-    strokeSizeVal.textContent = String(strokeSize);
-  });
-
-  drawColors.querySelectorAll('.swatch-dot').forEach(dot => {
-    dot.addEventListener('click', () => {
-      drawColor = dot.dataset.color;
-      drawColors.querySelectorAll('.swatch-dot').forEach(d => d.classList.toggle('active', d === dot));
-    });
-  });
-
-  function updateDrawBar() {
-    const showDraw = tool === 'brush' || tool === 'arrow' || tool === 'highlight';
-    drawBar.style.display = showDraw ? 'flex' : 'none';
-    drawColors.style.display = (tool === 'arrow' || tool === 'highlight') ? 'inline-flex' : 'none';
-    if (tool === 'highlight' && drawColor === '#ef4444') {
-      const yellow = drawColors.querySelector('[data-color="#facc15"]');
-      if (yellow) yellow.click();
-    }
-  }
-
-  function setTool(next) {
-    commitMovePatch();
-    closeTextBar();
-    closeCropBar();
-    tool = next;
-    document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === next));
-    dropArea.classList.toggle('pan-mode', next === 'pan');
-    updateDrawBar();
-
-    if (next === 'pan') setStatus('Gezin: Boyama yapmadan sahneyi sürükleyip gezebilirsiniz (2 parmakla yakınlaştırın)');
-    else if (next === 'brush') setStatus('Hızlı Fırça: Gizlemek istediğiniz yerin üstünden geçin');
-    else if (next === 'erase') setStatus('Nesne Kaldır: Temizlemek istediğiniz logo veya küçük nesneyi çember içine alın');
-    else if (next === 'arrow') setStatus('Ok: Başlangıçtan hedefe doğru sürükleyin');
-    else if (next === 'highlight') setStatus('Fosforlu Vurgu: Önemli satırların üstünden geçin');
-    else if (next === 'move') setStatus('Kes & Taşı: Taşımak istediğiniz alanı seçin');
-    else if (next === 'crop') setStatus('Parça Kaydet: Ayrı kaydetmek veya kırpmak istediğiniz alanı çizin');
-    else if (next === 'text') {
-      if (getActiveDoc()) scanTextRegions(false);
-      else setStatus('Metin Düzenle: Önce bir görsel açın');
-    } else {
-      setStatus('Hazır');
-    }
-    renderAll();
-  }
-
-  document.querySelectorAll('.tool').forEach(btn => {
-    btn.addEventListener('click', () => setTool(btn.dataset.tool));
-  });
-
+  // Text bar toggles
   boldToggleBtn.addEventListener('click', () => {
     textBold = !textBold;
     boldToggleBtn.classList.toggle('active', textBold);
@@ -395,6 +450,12 @@
     renderActive();
   });
 
+  shadowToggleBtn.addEventListener('click', () => {
+    textShadow = !textShadow;
+    shadowToggleBtn.classList.toggle('active', textShadow);
+    renderActive();
+  });
+
   [textInput, fontFamilySelect, textAlignSelect, fontSizeInput, textColorInput].forEach(el => {
     el.addEventListener('input', () => renderActive());
     el.addEventListener('change', () => renderActive());
@@ -402,7 +463,7 @@
 
   rescanTextBtn.addEventListener('click', () => {
     if (!getActiveDoc()) return;
-    closeTextBar();
+    closeTextEditor();
     scanTextRegions(true);
   });
 
@@ -434,15 +495,14 @@
     }
   }
 
-  function closeTextBar() {
+  function closeTextEditor() {
     pendingTextRect = null;
-    textBar.style.display = 'none';
     textInput.value = '';
   }
 
-  function closeCropBar() {
+  function closeCropSelection() {
     pendingCropRect = null;
-    cropBar.style.display = 'none';
+    cropActions.style.display = 'none';
   }
 
   function removeDoc(id) {
@@ -453,8 +513,8 @@
 
     if (activeDocId === id) {
       activeMovePatch = null;
-      closeTextBar();
-      closeCropBar();
+      closeTextEditor();
+      closeCropSelection();
       activeDocId = docs.length ? docs[Math.min(idx, docs.length - 1)].id : null;
     }
 
@@ -468,14 +528,11 @@
     syncToolbarAvailability();
   }
 
-  closeBtn.addEventListener('click', () => {
-    if (activeDocId != null) removeDoc(activeDocId);
-  });
+  closeBtn.addEventListener('click', () => { if (activeDocId != null) removeDoc(activeDocId); });
 
   function cloneCanvas(c) {
     const copy = document.createElement('canvas');
-    copy.width = c.width;
-    copy.height = c.height;
+    copy.width = c.width; copy.height = c.height;
     copy.getContext('2d').drawImage(c, 0, 0);
     return copy;
   }
@@ -540,22 +597,15 @@
     doc.ops = [];
     doc.redoStack = [];
     doc.textRegionsDirty = true;
-    closeTextBar();
-    closeCropBar();
+    closeTextEditor();
+    closeCropSelection();
     renderDoc(doc);
   });
 
   window.addEventListener('keydown', e => {
     if (document.activeElement === textInput || document.activeElement === exportNameInput) {
-      if (e.key === 'Enter' && document.activeElement === textInput) {
-        e.preventDefault();
-        applyTextBtn.click();
-      } else if (e.key === 'Escape') {
-        closeTextBar();
-        closeExportModal();
-        closeBatchModal();
-        renderActive();
-      }
+      if (e.key === 'Enter' && document.activeElement === textInput) { e.preventDefault(); applyTextBtn.click(); }
+      else if (e.key === 'Escape') { closeTextEditor(); closeExportModal(); closeBatchModal(); renderActive(); }
       return;
     }
     if (e.code === 'Space' && !spacePressed) {
@@ -563,25 +613,21 @@
       dropArea.classList.add('pan-mode');
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      undo();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-      e.preventDefault();
-      redo();
-    } else if (!e.ctrlKey && !e.metaKey) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+    else if (!e.ctrlKey && !e.metaKey) {
       const k = e.key.toLowerCase();
-      if (k === 'v') setTool('pan');
-      if (k === 'b') setTool('brush');
-      if (k === 'e') setTool('erase');
-      if (k === 'l') setTool('lasso');
-      if (k === 'c') setTool('ellipse');
-      if (k === 'r') setTool('rect');
-      if (k === 'a') setTool('arrow');
-      if (k === 'h') setTool('highlight');
-      if (k === 'm') setTool('move');
-      if (k === 't') setTool('text');
-      if (k === 'x') setTool('crop');
+      if (k === 'v') setMode('pan');
+      if (k === 'b') setMode('redact', 'brush');
+      if (k === 'r') setMode('redact', 'rect');
+      if (k === 'c') setMode('redact', 'ellipse');
+      if (k === 'l') setMode('redact', 'lasso');
+      if (k === 'e') setMode('erase');
+      if (k === 't') setMode('text');
+      if (k === 'a') setMode('annotate', 'arrow');
+      if (k === 'h') setMode('annotate', 'highlight');
+      if (k === 'x') setMode('layout', 'crop');
+      if (k === 'm') setMode('layout', 'move');
       if (k === 'i') { invertMode = !invertMode; invertBtn.classList.toggle('active', invertMode); renderAll(); }
     }
   });
@@ -594,20 +640,11 @@
   });
 
   async function decodeBlobToCanvas(blob, maxWidth = 0) {
-    let drawable = null;
-    let w = 0, h = 0;
-
+    let drawable = null, w = 0, h = 0;
     if (typeof createImageBitmap === 'function') {
-      try {
-        const bmp = await createImageBitmap(blob);
-        drawable = bmp;
-        w = bmp.width;
-        h = bmp.height;
-      } catch (_) {
-        drawable = null;
-      }
+      try { const bmp = await createImageBitmap(blob); drawable = bmp; w = bmp.width; h = bmp.height; }
+      catch (_) { drawable = null; }
     }
-
     if (!drawable) {
       drawable = await new Promise((resolve, reject) => {
         const url = URL.createObjectURL(blob);
@@ -636,15 +673,296 @@
       outW = maxWidth;
       outH = Math.max(1, Math.round(h * (maxWidth / w)));
     }
-
     const off = document.createElement('canvas');
-    off.width = outW;
-    off.height = outH;
+    off.width = outW; off.height = outH;
     off.getContext('2d').drawImage(drawable, 0, 0, outW, outH);
     if (typeof drawable.close === 'function') drawable.close();
     return off;
   }
 
+  // =========================================================================
+  // EXEMPLAR-BASED CONTENT-AWARE PATCH-MATCH INPAINTING (CRIMINISI ALGORITHM)
+  // Copies REAL surrounding crisp texture/sky/background — NOT blurry smudge!
+  // =========================================================================
+  function contentAwareInpaint(cleanCanvas, maskDrawerFn, bounds) {
+    const pad = 48; // Generous clean donor texture ring around the object
+    const rx = Math.max(0, Math.floor(bounds.minX) - pad);
+    const ry = Math.max(0, Math.floor(bounds.minY) - pad);
+    const rr = Math.min(cleanCanvas.width, Math.ceil(bounds.maxX) + pad);
+    const rb = Math.min(cleanCanvas.height, Math.ceil(bounds.maxY) + pad);
+    const rw = rr - rx;
+    const rh = rb - ry;
+    if (rw < 12 || rh < 12) return null;
+
+    // Work at a fast crisp resolution (max 340px side) then composite cleanly
+    const maxWork = 340;
+    const scale = Math.min(1, maxWork / Math.max(rw, rh));
+    const ww = Math.max(16, Math.round(rw * scale));
+    const wh = Math.max(16, Math.round(rh * scale));
+
+    const workCanvas = document.createElement('canvas');
+    workCanvas.width = ww; workCanvas.height = wh;
+    const wctx = workCanvas.getContext('2d', { willReadFrequently: true });
+    wctx.drawImage(cleanCanvas, rx, ry, rw, rh, 0, 0, ww, wh);
+    const imgData = wctx.getImageData(0, 0, ww, wh);
+    const data = imgData.data;
+
+    // Rasterize mask at working scale
+    const mCanvas = document.createElement('canvas');
+    mCanvas.width = ww; mCanvas.height = wh;
+    const mctx = mCanvas.getContext('2d', { willReadFrequently: true });
+    mctx.save();
+    mctx.scale(scale, scale);
+    mctx.translate(-rx, -ry);
+    maskDrawerFn(mctx);
+    mctx.restore();
+    const mBytes = mctx.getImageData(0, 0, ww, wh).data;
+
+    const total = ww * wh;
+    // target[i] = 1 means needs to be filled; origSource[i] = 1 means valid clean donor pixel
+    const target = new Uint8Array(total);
+    const origSource = new Uint8Array(total);
+    let remaining = 0;
+
+    for (let y = 0; y < wh; y++) {
+      for (let x = 0; x < ww; x++) {
+        const i = y * ww + x;
+        const insideBorder = x >= 2 && x < ww - 2 && y >= 2 && y < wh - 2;
+        if (insideBorder && mBytes[i * 4] > 90) {
+          target[i] = 1;
+          remaining++;
+        } else {
+          origSource[i] = 1;
+        }
+      }
+    }
+    if (remaining === 0) return null;
+
+    // Precompute valid donor patch centers (entire patch must lie in origSource!)
+    const half = Math.max(3, Math.min(5, Math.round(Math.min(ww, wh) * 0.025)));
+    const donorCenters = [];
+    const stride = ww * wh > 50000 ? 3 : 2;
+    for (let y = half; y < wh - half; y += stride) {
+      for (let x = half; x < ww - half; x += stride) {
+        let valid = true;
+        // Quick 5-point + corner validity check inside patch
+        for (let dy = -half; dy <= half && valid; dy += half) {
+          const row = (y + dy) * ww;
+          for (let dx = -half; dx <= half; dx += half) {
+            if (!origSource[row + x + dx]) { valid = false; break; }
+          }
+        }
+        if (valid) donorCenters.push((y << 16) | x);
+      }
+    }
+
+    if (donorCenters.length < 4) return null;
+
+    // Confidence map (1 for known, 0 for unknown)
+    const conf = new Float32Array(total);
+    for (let i = 0; i < total; i++) conf[i] = target[i] ? 0.0 : 1.0;
+
+    const maxIters = Math.ceil(remaining / (half * half)) + 400;
+    let iter = 0;
+
+    while (remaining > 0 && iter++ < maxIters) {
+      // 1. Find boundary pixel with highest Criminisi priority (Confidence * Data/Structure)
+      let bestP = -1;
+      let bestPri = -1;
+
+      for (let y = half; y < wh - half; y++) {
+        const row = y * ww;
+        for (let x = half; x < ww - half; x++) {
+          const i = row + x;
+          if (!target[i]) continue;
+          // Must touch at least one known pixel (4-neighbor)
+          if (target[i - 1] && target[i + 1] && target[i - ww] && target[i + ww]) continue;
+
+          // Confidence term + local structure gradient on known neighbors
+          let cSum = 0;
+          let gx = 0, gy = 0;
+          for (let dy = -half; dy <= half; dy += 2) {
+            const nr = (y + dy) * ww;
+            for (let dx = -half; dx <= half; dx += 2) {
+              cSum += conf[nr + x + dx];
+            }
+          }
+          // Compute simple Sobel gradient on known side
+          if (!target[i - 1] && !target[i + 1]) {
+            const pL = (i - 1) * 4, pR = (i + 1) * 4;
+            gx = Math.abs(data[pR] - data[pL]) + Math.abs(data[pR + 1] - data[pL + 1]);
+          }
+          if (!target[i - ww] && !target[i + ww]) {
+            const pU = (i - ww) * 4, pD = (i + ww) * 4;
+            gy = Math.abs(data[pD] - data[pU]) + Math.abs(data[pD + 1] - data[pU + 1]);
+          }
+
+          const pri = (cSum + 0.1) * (1.0 + (gx + gy) * 0.008);
+          if (pri > bestPri) {
+            bestPri = pri;
+            bestP = i;
+          }
+        }
+      }
+
+      if (bestP === -1) break;
+      const py = (bestP / ww) | 0;
+      const px = bestP - py * ww;
+
+      // 2. Collect known pixels inside the target patch for fast SSD matching
+      const knownOffsets = [];
+      for (let dy = -half; dy <= half; dy++) {
+        const nr = (py + dy) * ww;
+        for (let dx = -half; dx <= half; dx++) {
+          const ni = nr + px + dx;
+          if (!target[ni]) {
+            const p4 = ni * 4;
+            knownOffsets.push(dy, dx, data[p4], data[p4 + 1], data[p4 + 2]);
+          }
+        }
+      }
+
+      // 3. Find best-matching crisp donor patch (lowest SSD + mild spatial locality preference)
+      let bestDonor = donorCenters[0];
+      let bestScore = Infinity;
+      const kLen = knownOffsets.length;
+
+      for (let d = 0; d < donorCenters.length; d++) {
+        const packed = donorCenters[d];
+        const sy = packed >> 16;
+        const sx = packed & 0xffff;
+
+        let ssd = 0;
+        for (let k = 0; k < kLen; k += 5) {
+          const di = ((sy + knownOffsets[k]) * ww + (sx + knownOffsets[k + 1])) * 4;
+          const dr = data[di] - knownOffsets[k + 2];
+          const dg = data[di + 1] - knownOffsets[k + 3];
+          const db = data[di + 2] - knownOffsets[k + 4];
+          ssd += dr * dr + dg * dg + db * db;
+          if (ssd >= bestScore) break;
+        }
+
+        // Mild distance bias so local gradient/sky/water wins over distant similar colors
+        const distPen = ((sx - px) * (sx - px) + (sy - py) * (sy - py)) * 0.18;
+        const score = ssd + distPen;
+        if (score < bestScore) {
+          bestScore = score;
+          bestDonor = packed;
+        }
+      }
+
+      // 4. Copy REAL crisp donor pixels into unknown pixels of target patch
+      const sy = bestDonor >> 16;
+      const sx = bestDonor & 0xffff;
+      const patchConf = Math.max(0.15, bestPri / ((half + 1) * (half + 1) * 1.5));
+
+      for (let dy = -half; dy <= half; dy++) {
+        const ty = py + dy;
+        const dRow = ty * ww;
+        const sRow = (sy + dy) * ww;
+        for (let dx = -half; dx <= half; dx++) {
+          const ti = dRow + px + dx;
+          if (!target[ti]) continue;
+          const si = sRow + sx + dx;
+          const t4 = ti * 4;
+          const s4 = si * 4;
+          data[t4] = data[s4];
+          data[t4 + 1] = data[s4 + 1];
+          data[t4 + 2] = data[s4 + 2];
+          data[t4 + 3] = 255;
+          target[ti] = 0;
+          conf[ti] = patchConf;
+          remaining--;
+        }
+      }
+    }
+
+    wctx.putImageData(imgData, 0, 0);
+
+    // 5. Composite back onto full-resolution ROI with a soft 2px feathered mask so seams are invisible
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = rw; outCanvas.height = rh;
+    const octx = outCanvas.getContext('2d');
+    octx.drawImage(cleanCanvas, rx, ry, rw, rh, 0, 0, rw, rh);
+
+    const featheredPatch = document.createElement('canvas');
+    featheredPatch.width = rw; featheredPatch.height = rh;
+    const fctx = featheredPatch.getContext('2d');
+    fctx.imageSmoothingEnabled = true;
+    fctx.imageSmoothingQuality = 'high';
+    fctx.drawImage(workCanvas, 0, 0, ww, wh, 0, 0, rw, rh);
+
+    const alphaMask = document.createElement('canvas');
+    alphaMask.width = rw; alphaMask.height = rh;
+    const actx = alphaMask.getContext('2d');
+    actx.filter = 'blur(1.5px)';
+    actx.translate(-rx, -ry);
+    maskDrawerFn(actx);
+    actx.filter = 'none';
+
+    fctx.globalCompositeOperation = 'destination-in';
+    fctx.drawImage(alphaMask, 0, 0);
+
+    octx.drawImage(featheredPatch, 0, 0);
+    return { x: rx, y: ry, w: rw, h: rh, patchCanvas: outCanvas };
+  }
+
+  function inpaintPolygonRegion(cleanCanvas, points) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of points) {
+      if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
+    }
+    return contentAwareInpaint(cleanCanvas, mctx => {
+      mctx.fillStyle = '#ffffff';
+      mctx.strokeStyle = '#ffffff';
+      mctx.lineWidth = 4;
+      mctx.lineJoin = 'round';
+      mctx.beginPath();
+      mctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) mctx.lineTo(points[i].x, points[i].y);
+      mctx.closePath();
+      mctx.fill();
+      mctx.stroke();
+    }, { minX, minY, maxX, maxY });
+  }
+
+  function inpaintBrushStroke(cleanCanvas, points, size) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of points) {
+      if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
+    }
+    const r = size / 2;
+    return contentAwareInpaint(cleanCanvas, mctx => {
+      mctx.strokeStyle = '#ffffff';
+      mctx.fillStyle = '#ffffff';
+      mctx.lineWidth = size;
+      mctx.lineCap = 'round';
+      mctx.lineJoin = 'round';
+      if (points.length === 1) {
+        mctx.beginPath();
+        mctx.arc(points[0].x, points[0].y, r, 0, Math.PI * 2);
+        mctx.fill();
+      } else {
+        mctx.beginPath();
+        mctx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) mctx.lineTo(points[i].x, points[i].y);
+        mctx.stroke();
+      }
+    }, { minX: minX - r, minY: minY - r, maxX: maxX + r, maxY: maxY + r });
+  }
+
+  function inpaintRectRegion(cleanCanvas, x, y, w, h) {
+    return contentAwareInpaint(cleanCanvas, mctx => {
+      mctx.fillStyle = '#ffffff';
+      mctx.fillRect(x, y, w, h);
+    }, { minX: x, minY: y, maxX: x + w, maxY: y + h });
+  }
+
+  // =========================================================================
+  // CANVAS POINTER HANDLERS (PER DOCUMENT)
+  // =========================================================================
   function attachCanvasPointerHandlers(doc) {
     const c = doc.canvas;
 
@@ -657,12 +975,8 @@
     }
 
     c.addEventListener('pointerdown', ev => {
-      // Allow 2-finger pinch or pan mode to bubble cleanly to dropArea
       if (isPanActive(ev) || activePointers.size >= 1) return;
-
-      if (activeDocId !== doc.id) {
-        setActiveDoc(doc.id);
-      }
+      if (activeDocId !== doc.id) setActiveDoc(doc.id);
 
       try { c.setPointerCapture(ev.pointerId); } catch (_) {}
       const p = getPos(ev);
@@ -682,15 +996,18 @@
       drawing = true;
       drawingDoc = doc;
       const scale = Math.max(1, Math.min(c.width, c.height) / 900);
-      const sSize = Math.round(strokeSize * scale);
+      const rSize = Math.round(strokeSize * scale);
+      const eSize = Math.round(eraseSize * scale);
+      const aSize = Math.round(annotateSize * scale);
 
-      if (tool === 'brush') currentOp = { kind: 'redact', type: 'brush', size: sSize, points: [p] };
+      if (tool === 'brush') currentOp = { kind: 'redact', type: 'brush', size: rSize, points: [p] };
       else if (tool === 'erase') currentOp = { kind: 'eraseSelect', points: [p] };
+      else if (tool === 'eraseBrush') currentOp = { kind: 'eraseBrushSelect', size: eSize, points: [p] };
       else if (tool === 'lasso') currentOp = { kind: 'redact', type: 'lasso', points: [p] };
       else if (tool === 'ellipse') currentOp = { kind: 'redact', type: 'ellipse', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
       else if (tool === 'rect') currentOp = { kind: 'redact', type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-      else if (tool === 'arrow') currentOp = { kind: 'annotate', type: 'arrow', color: drawColor, size: Math.max(4, Math.round(sSize * 0.25)), x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-      else if (tool === 'highlight') currentOp = { kind: 'annotate', type: 'highlight', color: drawColor, size: sSize, points: [p] };
+      else if (tool === 'arrow') currentOp = { kind: 'annotate', type: 'arrow', color: drawColor, size: Math.max(4, Math.round(aSize * 0.28)), x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      else if (tool === 'highlight') currentOp = { kind: 'annotate', type: 'highlight', color: drawColor, size: aSize, points: [p] };
       else if (tool === 'move' || tool === 'text' || tool === 'crop') {
         currentOp = { kind: 'select', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
       }
@@ -724,18 +1041,20 @@
       drawing = false;
       drawingDoc = null;
 
-      if (currentOp.kind === 'eraseSelect') {
-        const pts = currentOp.points;
+      if (currentOp.kind === 'eraseSelect' || currentOp.kind === 'eraseBrushSelect') {
+        const op = currentOp;
         currentOp = null;
-        if (pts.length >= 4) {
-          setStatus('Nesne / logo temizleniyor...');
+        if (op.points.length >= 2) {
+          setStatus('Doku sentezi ile nesne temizleniyor...');
           const clean = renderCleanCanvasForDoc(doc);
-          const patch = inpaintPolygonRegion(clean, pts);
+          const patch = op.kind === 'eraseSelect'
+            ? inpaintPolygonRegion(clean, op.points)
+            : inpaintBrushStroke(clean, op.points, op.size);
           if (patch) {
             doc.ops.push({ kind: 'inpaint', x: patch.x, y: patch.y, w: patch.w, h: patch.h, patchCanvas: patch.patchCanvas });
             doc.redoStack = [];
             doc.textRegionsDirty = true;
-            setStatus('Logo / nesne temizlendi');
+            setStatus('Logo / nesne doku senteziyle temizlendi');
           }
         }
         renderDoc(doc);
@@ -744,8 +1063,9 @@
 
       if (currentOp.kind === 'redact' || currentOp.kind === 'annotate') {
         if (currentOp.type === 'arrow') {
-          const dist = Math.hypot(currentOp.x1 - currentOp.x0, currentOp.y1 - currentOp.y0);
-          if (dist < 8) { currentOp = null; renderDoc(doc); return; }
+          if (Math.hypot(currentOp.x1 - currentOp.x0, currentOp.y1 - currentOp.y0) < 8) {
+            currentOp = null; renderDoc(doc); return;
+          }
         }
         doc.ops.push(currentOp);
         doc.redoStack = [];
@@ -775,14 +1095,15 @@
         if (tool === 'move') {
           const clean = renderCleanCanvasForDoc(doc);
           const patchCanvas = document.createElement('canvas');
-          patchCanvas.width = w;
-          patchCanvas.height = h;
+          patchCanvas.width = w; patchCanvas.height = h;
           patchCanvas.getContext('2d').drawImage(clean, x, y, w, h, 0, 0, w, h);
+          const bgPatch = inpaintRectRegion(clean, x, y, w, h);
           const bg = sampleTopBottomBg(clean, x, y, w, h);
           activeMovePatch = {
             kind: 'move',
             sx: x, sy: y, w, h,
             dx: x, dy: y,
+            bgPatch,
             bgTop: `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
             bgBot: `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`,
             patchCanvas
@@ -792,14 +1113,13 @@
         } else if (tool === 'text') {
           openTextEditorForBox(doc, x, y, w, h, '');
         } else if (tool === 'crop') {
-          const cx = Math.max(0, x);
-          const cy = Math.max(0, y);
+          const cx = Math.max(0, x), cy = Math.max(0, y);
           const cw = Math.min(doc.canvas.width - cx, w);
           const ch = Math.min(doc.canvas.height - cy, h);
           if (cw < 6 || ch < 6) { renderDoc(doc); return; }
           pendingCropRect = { x: cx, y: cy, w: cw, h: ch };
           cropInfo.textContent = `${cw} × ${ch} px`;
-          cropBar.style.display = 'flex';
+          cropActions.style.display = 'inline-flex';
           setStatus(`Alan seçildi (${cw}×${ch}) — ayrı kaydedin, paylaşın veya kırpın`);
           renderDoc(doc);
         }
@@ -836,8 +1156,7 @@
       headEl.appendChild(closeCardBtn);
 
       const c = document.createElement('canvas');
-      c.width = off.width;
-      c.height = off.height;
+      c.width = off.width; c.height = off.height;
 
       cardEl.appendChild(headEl);
       cardEl.appendChild(c);
@@ -903,9 +1222,7 @@
 
   fileInput.addEventListener('change', async e => {
     const files = e.target.files ? Array.from(e.target.files) : [];
-    for (const f of files) {
-      await addImageFromBlob(f, f.name);
-    }
+    for (const f of files) await addImageFromBlob(f, f.name);
     fileInput.value = '';
   });
 
@@ -953,178 +1270,7 @@
   });
 
   // =========================================================================
-  // MULTI-SCALE HARMONIC INPAINTING (CLEAN LOGO / SMALL OBJECT REMOVER)
-  // =========================================================================
-  function inpaintPolygonRegion(cleanCanvas, points) {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of points) {
-      if (p.x < minX) minX = p.x;
-      if (p.y < minY) minY = p.y;
-      if (p.x > maxX) maxX = p.x;
-      if (p.y > maxY) maxY = p.y;
-    }
-
-    const pad = 18;
-    const rx = Math.max(0, Math.floor(minX) - pad);
-    const ry = Math.max(0, Math.floor(minY) - pad);
-    const rr = Math.min(cleanCanvas.width, Math.ceil(maxX) + pad);
-    const rb = Math.min(cleanCanvas.height, Math.ceil(maxY) + pad);
-    const rw = rr - rx;
-    const rh = rb - ry;
-    if (rw < 8 || rh < 8) return null;
-
-    // 1. Extract ROI pixels
-    const roiCanvas = document.createElement('canvas');
-    roiCanvas.width = rw;
-    roiCanvas.height = rh;
-    const rctx = roiCanvas.getContext('2d', { willReadFrequently: true });
-    rctx.drawImage(cleanCanvas, rx, ry, rw, rh, 0, 0, rw, rh);
-    const imgData = rctx.getImageData(0, 0, rw, rh);
-    const pixels = imgData.data;
-
-    // 2. Rasterize user's polygon into binary mask (with 2px dilation to remove fringe)
-    const maskCanvas = document.createElement('canvas');
-    maskCanvas.width = rw;
-    maskCanvas.height = rh;
-    const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
-    mctx.fillStyle = '#ffffff';
-    mctx.strokeStyle = '#ffffff';
-    mctx.lineWidth = 5;
-    mctx.lineJoin = 'round';
-    mctx.beginPath();
-    mctx.moveTo(points[0].x - rx, points[0].y - ry);
-    for (let i = 1; i < points.length; i++) mctx.lineTo(points[i].x - rx, points[i].y - ry);
-    mctx.closePath();
-    mctx.fill();
-    mctx.stroke();
-
-    const maskData = mctx.getImageData(0, 0, rw, rh).data;
-    const total = rw * rh;
-    const mask = new Uint8Array(total);
-    for (let i = 0; i < total; i++) {
-      // Keep outer 2px border unmasked as boundary anchor
-      const y = (i / rw) | 0;
-      const x = i - y * rw;
-      if (x >= 2 && x < rw - 2 && y >= 2 && y < rh - 2 && maskData[i * 4] > 128) {
-        mask[i] = 1;
-      }
-    }
-
-    // Separate RGB float buffers
-    const R = new Float32Array(total);
-    const G = new Float32Array(total);
-    const B = new Float32Array(total);
-    let bR = 0, bG = 0, bB = 0, bCount = 0;
-
-    for (let i = 0; i < total; i++) {
-      const p = i * 4;
-      R[i] = pixels[p];
-      G[i] = pixels[p + 1];
-      B[i] = pixels[p + 2];
-      if (!mask[i]) { bR += R[i]; bG += G[i]; bB += B[i]; bCount++; }
-    }
-    if (bCount === 0) return null;
-
-    // Compute natural ring grain variance around the mask for subtle texture matching
-    let varSum = 0, varCount = 0;
-    for (let y = 2; y < rh - 2; y++) {
-      const row = y * rw;
-      for (let x = 2; x < rw - 2; x++) {
-        const i = row + x;
-        if (!mask[i]) {
-          const lap = Math.abs(R[i] - 0.25 * (R[i - 1] + R[i + 1] + R[i - rw] + R[i + rw]));
-          varSum += lap;
-          varCount++;
-        }
-      }
-    }
-    const noiseAmp = Math.min(4.5, (varSum / Math.max(1, varCount)) * 0.65);
-
-    // 3. Coarse-scale diffusion pass (1/4 resolution) for instant global gradient propagation
-    const cw = Math.max(8, rw >> 2);
-    const ch = Math.max(8, rh >> 2);
-    const cR = new Float32Array(cw * ch);
-    const cG = new Float32Array(cw * ch);
-    const cB = new Float32Array(cw * ch);
-    const cM = new Uint8Array(cw * ch);
-    const avgR = bR / bCount, avgG = bG / bCount, avgB = bB / bCount;
-
-    for (let cy = 0; cy < ch; cy++) {
-      const sy = Math.min(rh - 1, Math.round((cy / ch) * rh));
-      for (let cx = 0; cx < cw; cx++) {
-        const sx = Math.min(rw - 1, Math.round((cx / cw) * rw));
-        const si = sy * rw + sx;
-        const ci = cy * cw + cx;
-        cM[ci] = mask[si];
-        if (cM[ci]) { cR[ci] = avgR; cG[ci] = avgG; cB[ci] = avgB; }
-        else { cR[ci] = R[si]; cG[ci] = G[si]; cB[ci] = B[si]; }
-      }
-    }
-
-    for (let iter = 0; iter < 55; iter++) {
-      for (let y = 1; y < ch - 1; y++) {
-        const row = y * cw;
-        for (let x = 1; x < cw - 1; x++) {
-          const i = row + x;
-          if (!cM[i]) continue;
-          cR[i] = 0.25 * (cR[i - 1] + cR[i + 1] + cR[i - cw] + cR[i + cw]);
-          cG[i] = 0.25 * (cG[i - 1] + cG[i + 1] + cG[i - cw] + cG[i + cw]);
-          cB[i] = 0.25 * (cB[i - 1] + cB[i + 1] + cB[i - cw] + cB[i + cw]);
-        }
-      }
-    }
-
-    // Initialize full-res masked pixels from coarse harmonic solution
-    for (let y = 1; y < rh - 1; y++) {
-      const fy = (y / rh) * (ch - 1);
-      const y0 = Math.floor(fy), y1 = Math.min(ch - 1, y0 + 1), ty = fy - y0;
-      const row = y * rw;
-      for (let x = 1; x < rw - 1; x++) {
-        const i = row + x;
-        if (!mask[i]) continue;
-        const fx = (x / rw) * (cw - 1);
-        const x0 = Math.floor(fx), x1 = Math.min(cw - 1, x0 + 1), tx = fx - x0;
-        const i00 = y0 * cw + x0, i10 = y0 * cw + x1, i01 = y1 * cw + x0, i11 = y1 * cw + x1;
-        const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
-        R[i] = cR[i00] * w00 + cR[i10] * w10 + cR[i01] * w01 + cR[i11] * w11;
-        G[i] = cG[i00] * w00 + cG[i10] * w10 + cG[i01] * w01 + cG[i11] * w11;
-        B[i] = cB[i00] * w00 + cB[i10] * w10 + cB[i01] * w01 + cB[i11] * w11;
-      }
-    }
-
-    // 4. Full-resolution Gauss-Seidel harmonic refinement
-    for (let iter = 0; iter < 42; iter++) {
-      for (let y = 1; y < rh - 1; y++) {
-        const row = y * rw;
-        for (let x = 1; x < rw - 1; x++) {
-          const i = row + x;
-          if (!mask[i]) continue;
-          R[i] = 0.25 * (R[i - 1] + R[i + 1] + R[i - rw] + R[i + rw]);
-          G[i] = 0.25 * (G[i - 1] + G[i + 1] + G[i - rw] + G[i + rw]);
-          B[i] = 0.25 * (B[i - 1] + B[i + 1] + B[i - rw] + B[i + rw]);
-        }
-      }
-    }
-
-    // 5. Write back with subtle natural micro-grain so it doesn't look plastic
-    let seed = 1337;
-    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647) - 0.5; };
-    for (let i = 0; i < total; i++) {
-      if (!mask[i]) continue;
-      const p = i * 4;
-      const n = noiseAmp > 0.4 ? rand() * noiseAmp * 2 : 0;
-      pixels[p] = Math.max(0, Math.min(255, Math.round(R[i] + n)));
-      pixels[p + 1] = Math.max(0, Math.min(255, Math.round(G[i] + n)));
-      pixels[p + 2] = Math.max(0, Math.min(255, Math.round(B[i] + n)));
-      pixels[p + 3] = 255;
-    }
-
-    rctx.putImageData(imgData, 0, 0);
-    return { x: rx, y: ry, w: rw, h: rh, patchCanvas: roiCanvas };
-  }
-
-  // =========================================================================
-  // ANDROID OFFLINE ML KIT OCR HELPER (DOWNSCALED JPEG PAYLOAD + DIAGNOSTICS)
+  // ANDROID OFFLINE ML KIT OCR & SENSITIVE DATA VALIDATORS
   // =========================================================================
   function runAndroidMlKitOcr(cleanCanvas) {
     const bridge = androidBridge();
@@ -1143,12 +1289,8 @@
     const b64 = sendCanvas.toDataURL('image/jpeg', 0.88).split(',')[1] || '';
     const raw = bridge.recognizeText(b64);
     const parsed = JSON.parse(raw || '{}');
-
-    // Backward compat if old APK returned array directly
     const lines = Array.isArray(parsed) ? parsed : (parsed.ok ? (parsed.lines || []) : null);
-    if (!lines) {
-      return { ok: false, error: parsed.error || 'ML Kit OCR hatası', lines: [] };
-    }
+    if (!lines) return { ok: false, error: parsed.error || 'ML Kit OCR hatası', lines: [] };
 
     const inv = 1 / scale;
     const scaled = lines.map(l => ({
@@ -1165,13 +1307,9 @@
         text: w.text || ''
       })) : []
     }));
-
     return { ok: true, lines: scaled };
   }
 
-  // =========================================================================
-  // SENSITIVE DATA VALIDATORS (Mod-97 IBAN, Luhn Card, TCKN, Email, Phone, API)
-  // =========================================================================
   function isValidIban(raw) {
     const clean = raw.replace(/\s+/g, '').toUpperCase();
     if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(clean)) return false;
@@ -1230,21 +1368,17 @@
         let m;
         while ((m = re.exec(text)) !== null) {
           if (!check(m[0])) continue;
-          const matchStart = m.index;
-          const matchEnd = m.index + m[0].length;
+          const matchStart = m.index, matchEnd = m.index + m[0].length;
           if (Array.isArray(line.words) && line.words.length > 0) {
-            let cursor = 0;
-            let minX = Infinity, minY = Infinity, maxR = 0, maxB = 0;
+            let cursor = 0, minX = Infinity, minY = Infinity, maxR = 0, maxB = 0;
             for (const w of line.words) {
               const idx = text.indexOf(w.text, cursor);
               if (idx === -1) continue;
               const wStart = idx, wEnd = idx + w.text.length;
               cursor = wEnd;
               if (wEnd > matchStart && wStart < matchEnd) {
-                minX = Math.min(minX, w.x);
-                minY = Math.min(minY, w.y);
-                maxR = Math.max(maxR, w.x + w.width);
-                maxB = Math.max(maxB, w.y + w.height);
+                minX = Math.min(minX, w.x); minY = Math.min(minY, w.y);
+                maxR = Math.max(maxR, w.x + w.width); maxB = Math.max(maxB, w.y + w.height);
               }
             }
             if (minX !== Infinity) {
@@ -1265,7 +1399,6 @@
     setStatus('Çevrimdışı OCR ile hassas veriler taranıyor...');
     const clean = renderCleanCanvasForDoc(doc);
 
-    // 1. Android Offline ML Kit OCR
     if (androidBridge()) {
       const res = runAndroidMlKitOcr(clean);
       if (res && res.ok) {
@@ -1285,14 +1418,11 @@
       return;
     }
 
-    // 2. Desktop Tauri Tesseract OCR
     if (isTauri) {
       try {
         const b64 = clean.toDataURL('image/png').split(',')[1] || '';
         const found = await window.__TAURI_INTERNALS__.invoke('auto_scan_image', {
-          imageBase64: b64,
-          profile: 'developer',
-          hideAmounts
+          imageBase64: b64, profile: 'developer', hideAmounts
         });
         found.forEach(b => {
           doc.ops.push({ kind: 'redact', type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
@@ -1308,31 +1438,16 @@
   });
 
   // =========================================================================
-  // HYBRID TEXT REGION DETECTION (ML Kit -> Tesseract -> Local Contour)
+  // TEXT REGION SCANNING & HIGH-PRECISION STYLE MATCHING
   // =========================================================================
   function renderCleanCanvasForDoc(doc) {
     const clean = document.createElement('canvas');
-    clean.width = doc.canvas.width;
-    clean.height = doc.canvas.height;
-    const prevTool = tool;
-    const prevPendingText = pendingTextRect;
-    const prevPendingCrop = pendingCropRect;
-    const prevCurrent = currentOp;
-    const prevActiveMove = activeMovePatch;
-
-    tool = 'lasso';
-    pendingTextRect = null;
-    pendingCropRect = null;
-    currentOp = null;
-    activeMovePatch = null;
+    clean.width = doc.canvas.width; clean.height = doc.canvas.height;
+    const prevTool = tool, prevPT = pendingTextRect, prevPC = pendingCropRect, prevCO = currentOp, prevAM = activeMovePatch;
+    tool = 'lasso'; pendingTextRect = null; pendingCropRect = null; currentOp = null; activeMovePatch = null;
     renderDoc(doc);
     clean.getContext('2d').drawImage(doc.canvas, 0, 0);
-
-    tool = prevTool;
-    pendingTextRect = prevPendingText;
-    pendingCropRect = prevPendingCrop;
-    currentOp = prevCurrent;
-    activeMovePatch = prevActiveMove;
+    tool = prevTool; pendingTextRect = prevPT; pendingCropRect = prevPC; currentOp = prevCO; activeMovePatch = prevAM;
     renderDoc(doc);
     return clean;
   }
@@ -1342,10 +1457,8 @@
     const scale = Math.min(1, maxDim / Math.max(srcCanvas.width, srcCanvas.height));
     const sw = Math.max(32, Math.round(srcCanvas.width * scale));
     const sh = Math.max(32, Math.round(srcCanvas.height * scale));
-
     const tmp = document.createElement('canvas');
-    tmp.width = sw;
-    tmp.height = sh;
+    tmp.width = sw; tmp.height = sh;
     const tctx = tmp.getContext('2d', { willReadFrequently: true });
     tctx.drawImage(srcCanvas, 0, 0, sw, sh);
     const { data } = tctx.getImageData(0, 0, sw, sh);
@@ -1362,12 +1475,8 @@
       const row = y * sw;
       for (let x = 1; x < sw - 1; x++) {
         const idx = row + x;
-        const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
-        const gy = Math.abs(gray[idx + sw] - gray[idx - sw]);
-        const val = Math.min(255, (gx * 3 + gy) >> 1);
-        grad[idx] = val;
-        sum += val;
-        sumSq += val * val;
+        const val = Math.min(255, (Math.abs(gray[idx + 1] - gray[idx - 1]) * 3 + Math.abs(gray[idx + sw] - gray[idx - sw])) >> 1);
+        grad[idx] = val; sum += val; sumSq += val * val;
       }
     }
 
@@ -1381,7 +1490,6 @@
 
     const dilX = Math.max(4, Math.round(sw * 0.011));
     const dilY = Math.max(1, Math.round(sh * 0.0025));
-
     const hDil = new Uint8Array(total);
     for (let y = 0; y < sh; y++) {
       const row = y * sw;
@@ -1390,7 +1498,6 @@
       run = 0;
       for (let x = sw - 1; x >= 0; x--) { if (bin[row + x]) run = dilX; if (run > 0) { hDil[row + x] = 1; run--; } }
     }
-
     const mask = new Uint8Array(total);
     for (let x = 0; x < sw; x++) {
       let run = 0;
@@ -1399,96 +1506,53 @@
       for (let y = sh - 1; y >= 0; y--) { const idx = y * sw + x; if (hDil[idx]) run = dilY + 1; if (run > 0) { mask[idx] = 1; run--; } }
     }
 
-    const visited = new Uint8Array(total);
-    const queue = new Int32Array(total);
-    const rawBoxes = [];
+    const visited = new Uint8Array(total), queue = new Int32Array(total), rawBoxes = [];
     const maxBoxH = Math.round(sh * 0.14);
-
     for (let y = 1; y < sh - 1; y++) {
       for (let x = 1; x < sw - 1; x++) {
         const start = y * sw + x;
         if (!mask[start] || visited[start]) continue;
-
         let head = 0, tail = 0;
-        queue[tail++] = start;
-        visited[start] = 1;
+        queue[tail++] = start; visited[start] = 1;
         let minX = x, maxX = x, minY = y, maxY = y, edgeCount = 0;
-
         while (head < tail) {
           const cur = queue[head++];
-          const cy = (cur / sw) | 0;
-          const cx = cur - cy * sw;
+          const cy = (cur / sw) | 0, cx = cur - cy * sw;
           if (bin[cur]) edgeCount++;
-          if (cx < minX) minX = cx;
-          if (cx > maxX) maxX = cx;
-          if (cy < minY) minY = cy;
-          if (cy > maxY) maxY = cy;
-
+          if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
           if (cx + 1 < sw && mask[cur + 1] && !visited[cur + 1]) { visited[cur + 1] = 1; queue[tail++] = cur + 1; }
           if (cx - 1 >= 0 && mask[cur - 1] && !visited[cur - 1]) { visited[cur - 1] = 1; queue[tail++] = cur - 1; }
           if (cy + 1 < sh && mask[cur + sw] && !visited[cur + sw]) { visited[cur + sw] = 1; queue[tail++] = cur + sw; }
           if (cy - 1 >= 0 && mask[cur - sw] && !visited[cur - sw]) { visited[cur - sw] = 1; queue[tail++] = cur - sw; }
         }
-
-        const bw = maxX - minX + 1;
-        const bh = maxY - minY + 1;
+        const bw = maxX - minX + 1, bh = maxY - minY + 1;
         if (bh < 7 || bh > maxBoxH || bw < 12) continue;
         if (bw > sw * 0.94 && bh > sh * 0.12) continue;
         const edgeRatio = edgeCount / (bw * bh);
         if (edgeRatio < 0.07 || edgeRatio > 0.78) continue;
-
-        const midY = (minY + maxY) >> 1;
-        let transitions = 0, prev = bin[midY * sw + minX];
-        for (let px = minX + 1; px <= maxX; px++) {
-          const v = bin[midY * sw + px];
-          if (v !== prev) { transitions++; prev = v; }
-        }
-        if (transitions < 3 && bw / bh < 2.2) continue;
         rawBoxes.push({ x: minX, y: minY, w: bw, h: bh });
       }
     }
 
-    rawBoxes.sort((a, b) => a.y - b.y || a.x - b.x);
-    const merged = [];
-    for (const box of rawBoxes) {
-      let didMerge = false;
-      for (const m of merged) {
-        const yOverlap = Math.min(m.y + m.h, box.y + box.h) - Math.max(m.y, box.y);
-        const minH = Math.min(m.h, box.h);
-        const maxH = Math.max(m.h, box.h);
-        const gap = Math.max(box.x - (m.x + m.w), m.x - (box.x + box.w));
-        if (yOverlap > minH * 0.5 && maxH / minH < 1.65 && gap <= Math.max(12, maxH * 0.85)) {
-          const nx = Math.min(m.x, box.x);
-          const ny = Math.min(m.y, box.y);
-          m.w = Math.max(m.x + m.w, box.x + box.w) - nx;
-          m.h = Math.max(m.y + m.h, box.y + box.h) - ny;
-          m.x = nx; m.y = ny;
-          didMerge = true;
-          break;
-        }
-      }
-      if (!didMerge) merged.push({ ...box });
-    }
-
-    const padX = Math.max(4, Math.round(4 / scale));
-    const padY = Math.max(3, Math.round(3 / scale));
-    return merged
-      .filter(b => b.w >= 14 && b.h >= 7)
-      .map(b => {
-        const x = Math.max(0, Math.round(b.x / scale) - padX);
-        const y = Math.max(0, Math.round(b.y / scale) - padY);
-        const w = Math.min(srcCanvas.width - x, Math.round(b.w / scale) + padX * 2);
-        const h = Math.min(srcCanvas.height - y, Math.round(b.h / scale) + padY * 2);
-        return { x, y, width: w, height: h, text: '' };
-      })
-      .slice(0, 140);
+    const padX = Math.max(4, Math.round(4 / scale)), padY = Math.max(3, Math.round(3 / scale));
+    return rawBoxes.slice(0, 120).map(b => {
+      const x = Math.max(0, Math.round(b.x / scale) - padX);
+      const y = Math.max(0, Math.round(b.y / scale) - padY);
+      return {
+        x, y,
+        width: Math.min(srcCanvas.width - x, Math.round(b.w / scale) + padX * 2),
+        height: Math.min(srcCanvas.height - y, Math.round(b.h / scale) + padY * 2),
+        text: ''
+      };
+    });
   }
 
   async function scanTextRegions(force) {
     const doc = getActiveDoc();
     if (!doc) return;
     if (!force && !doc.textRegionsDirty && doc.detectedTextRegions.length > 0) {
-      setStatus(`Metin Düzenle: ${doc.detectedTextRegions.length} yazı vurgulandı — değiştirmek için dokunun`);
+      setStatus(`Metin Düzenle: ${doc.detectedTextRegions.length} yazı vurgulandı — dokunup değiştirin`);
       renderDoc(doc);
       return;
     }
@@ -1519,8 +1583,7 @@
         const ocrRegions = await window.__TAURI_INTERNALS__.invoke('detect_text_regions', { imageBase64: b64 });
         if (Array.isArray(ocrRegions) && ocrRegions.length > 0) {
           doc.detectedTextRegions = ocrRegions.map(r => ({
-            x: Math.max(0, r.x - 4),
-            y: Math.max(0, r.y - 3),
+            x: Math.max(0, r.x - 4), y: Math.max(0, r.y - 3),
             width: Math.min(doc.canvas.width - Math.max(0, r.x - 4), r.width + 8),
             height: Math.min(doc.canvas.height - Math.max(0, r.y - 3), r.height + 6),
             text: r.text || ''
@@ -1552,9 +1615,6 @@
     return best;
   }
 
-  // =========================================================================
-  // COLOR, BACKGROUND & TYPOGRAPHY ANALYZER
-  // =========================================================================
   function sampleTopBottomBg(c, x, y, w, h) {
     const cctx = c.getContext('2d', { willReadFrequently: true });
     const sx = Math.max(0, Math.min(c.width - 1, Math.floor(x)));
@@ -1571,7 +1631,6 @@
       }
       return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [20, 20, 22];
     }
-
     return { top: avgRow(ty), bottom: avgRow(by) };
   }
 
@@ -1582,6 +1641,7 @@
       Math.round((bg.top[1] + bg.bottom[1]) / 2),
       Math.round((bg.top[2] + bg.bottom[2]) / 2)
     ];
+    const bgLuma = 0.299 * bgAvg[0] + 0.587 * bgAvg[1] + 0.114 * bgAvg[2];
 
     const cctx = c.getContext('2d', { willReadFrequently: true });
     const sx = Math.max(0, Math.min(c.width - 1, Math.floor(x)));
@@ -1590,28 +1650,57 @@
     const sh = Math.max(1, Math.min(c.height - sy, Math.floor(h)));
     const data = cctx.getImageData(sx, sy, sw, sh).data;
 
+    // Separate pixels by distance from background; detect core ink vs drop shadow
+    const candidates = [];
     const dists = new Float32Array(sw * sh);
     let maxDist = 0;
+    let darkFringeCount = 0;
+    let brightCoreCount = 0;
+
     for (let i = 0; i < sw * sh; i++) {
       const idx = i * 4;
-      const d = Math.abs(data[idx] - bgAvg[0]) + Math.abs(data[idx + 1] - bgAvg[1]) + Math.abs(data[idx + 2] - bgAvg[2]);
+      const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+      const d = Math.abs(r - bgAvg[0]) + Math.abs(g - bgAvg[1]) + Math.abs(b - bgAvg[2]);
       dists[i] = d;
       if (d > maxDist) maxDist = d;
+      if (d > 48) {
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        candidates.push({ d, r, g, b, luma });
+        if (luma < bgLuma - 45) darkFringeCount++;
+        if (luma > bgLuma + 45) brightCoreCount++;
+      }
     }
 
-    const inkThresh = Math.max(42, maxDist * 0.42);
-    let inkR = 0, inkG = 0, inkB = 0, inkCount = 0;
+    // If bright text has a dark drop-shadow around it, pick the BRIGHT cluster as core ink and enable shadow!
+    let hasShadow = false;
+    let fgColor;
+    if (candidates.length < 6 || maxDist < 42) {
+      fgColor = bgLuma > 135 ? '#111113' : '#f4f4f5';
+    } else {
+      let corePool = candidates;
+      if (brightCoreCount > 12 && darkFringeCount > 12) {
+        hasShadow = true;
+        // Pick bright core pixels (e.g. white or gold poster text with dark drop shadow)
+        corePool = candidates.filter(p => p.luma > bgLuma + 35);
+        if (corePool.length < 6) corePool = candidates;
+      }
+      corePool.sort((a, b) => b.d - a.d);
+      const top = corePool.slice(0, Math.max(6, Math.floor(corePool.length * 0.28)));
+      let r = 0, g = 0, b = 0;
+      for (const p of top) { r += p.r; g += p.g; b += p.b; }
+      fgColor = rgbToHex(r / top.length, g / top.length, b / top.length);
+    }
+
+    const inkThresh = Math.max(45, maxDist * 0.44);
     let minInkY = sh, maxInkY = 0;
     const runLengths = [];
+    let inkCount = 0;
 
     for (let py = 0; py < sh; py++) {
       let curRun = 0;
       const rowOff = py * sw;
       for (let px = 0; px < sw; px++) {
-        const i = rowOff + px;
-        if (dists[i] >= inkThresh) {
-          const idx = i * 4;
-          inkR += data[idx]; inkG += data[idx + 1]; inkB += data[idx + 2];
+        if (dists[rowOff + px] >= inkThresh) {
           inkCount++;
           if (py < minInkY) minInkY = py;
           if (py > maxInkY) maxInkY = py;
@@ -1624,22 +1713,14 @@
       if (curRun > 0) runLengths.push(curRun);
     }
 
-    let fgColor;
-    if (inkCount < 6 || maxDist < 40) {
-      const luma = 0.299 * bgAvg[0] + 0.587 * bgAvg[1] + 0.114 * bgAvg[2];
-      fgColor = luma > 135 ? '#111113' : '#f4f4f5';
-    } else {
-      fgColor = rgbToHex(inkR / inkCount, inkG / inkCount, inkB / inkCount);
-    }
-
     const glyphH = maxInkY > minInkY ? (maxInkY - minInkY + 1) : Math.round(sh * 0.68);
-    const fontSize = Math.max(10, Math.min(180, Math.round(glyphH * 1.18)));
+    const fontSize = Math.max(10, Math.min(200, Math.round(glyphH * 1.15)));
 
     let isBold = false;
     if (runLengths.length > 4) {
       runLengths.sort((a, b) => a - b);
-      const medRun = runLengths[Math.floor(runLengths.length * 0.5)];
-      isBold = (medRun / Math.max(8, glyphH)) > 0.15;
+      const medRun = runLengths[Math.floor(runLengths.length * 0.55)];
+      isBold = (medRun / Math.max(8, glyphH)) > 0.135;
     }
 
     let fontFamily = 'sans';
@@ -1653,39 +1734,47 @@
           if (dists[rowOff + px] >= inkThresh && (py <= topBandEnd || py >= botBandStart)) edgeInk++;
         }
       }
-      if (edgeInk / Math.max(1, inkCount) > 0.36) fontFamily = 'serif';
+      if (edgeInk / Math.max(1, inkCount) > 0.35) fontFamily = 'serif';
     }
 
-    return {
-      bgTop: `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
-      bgBot: `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`,
-      fgColor,
-      fontSize,
-      isBold,
-      fontFamily
-    };
+    // Auto-detect center alignment if box is horizontally centered on the image
+    const boxCenter = x + w / 2;
+    const align = Math.abs(boxCenter - c.width / 2) < c.width * 0.08 ? 'center' : 'left';
+
+    return { fgColor, fontSize, isBold, hasShadow, fontFamily, align };
   }
 
   function openTextEditorForBox(doc, x, y, w, h, prefillText) {
     const clean = renderCleanCanvasForDoc(doc);
     const style = analyzeTextStyle(clean, x, y, w, h);
 
-    pendingTextRect = { x, y, w, h, bgTop: style.bgTop, bgBot: style.bgBot };
+    // Seamlessly inpaint the original text away so there is ZERO rectangular box artifact!
+    const bgPatch = inpaintRectRegion(clean, x, y, w, h);
+    const bg = sampleTopBottomBg(clean, x, y, w, h);
+
+    pendingTextRect = {
+      x, y, w, h,
+      bgPatch,
+      bgTop: `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
+      bgBot: `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`
+    };
+
     fontSizeInput.value = style.fontSize;
     textColorInput.value = style.fgColor;
     fontFamilySelect.value = style.fontFamily;
     textBold = style.isBold;
     textItalic = false;
+    textShadow = style.hasShadow;
     boldToggleBtn.classList.toggle('active', textBold);
     italicToggleBtn.classList.toggle('active', textItalic);
-    textAlignSelect.value = 'left';
+    shadowToggleBtn.classList.toggle('active', textShadow);
+    textAlignSelect.value = style.align;
 
     textInput.value = prefillText || '';
-    textBar.style.display = 'flex';
     textInput.focus();
     if (prefillText) textInput.select();
 
-    setStatus(`Otomatik eşleşti: ${style.fontSize}px • ${style.isBold ? 'Kalın' : 'Normal'} • ${style.fgColor}`);
+    setStatus(`Eşleşti: ${style.fontSize}px • ${style.isBold ? 'Kalın' : 'Normal'}${style.hasShadow ? ' • Gölge' : ''} • ${style.fgColor}`);
     renderDoc(doc);
   }
 
@@ -1698,6 +1787,7 @@
       y: pendingTextRect.y,
       w: pendingTextRect.w,
       h: pendingTextRect.h,
+      bgPatch: pendingTextRect.bgPatch,
       bgTop: pendingTextRect.bgTop,
       bgBot: pendingTextRect.bgBot,
       text: textInput.value,
@@ -1705,18 +1795,19 @@
       fontFamily: fontFamilySelect.value,
       bold: textBold,
       italic: textItalic,
+      shadow: textShadow,
       align: textAlignSelect.value,
       fgColor: textColorInput.value
     });
     doc.redoStack = [];
     doc.textRegionsDirty = true;
-    closeTextBar();
+    closeTextEditor();
     renderDoc(doc);
-    setStatus('Metin görsele uygulandı');
+    setStatus('Metin arka plan korunarak güncellendi');
   });
 
-  cancelTextBtn.addEventListener('click', () => { closeTextBar(); renderActive(); });
-  cancelCropBtn.addEventListener('click', () => { closeCropBar(); renderActive(); });
+  cancelTextBtn.addEventListener('click', () => { closeTextEditor(); renderActive(); });
+  cancelCropBtn.addEventListener('click', () => { closeCropSelection(); renderActive(); });
 
   function buildCroppedCanvas() {
     const doc = getActiveDoc();
@@ -1724,8 +1815,7 @@
     const clean = renderCleanCanvasForDoc(doc);
     const { x, y, w, h } = pendingCropRect;
     const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
+    out.width = w; out.height = h;
     out.getContext('2d').drawImage(clean, x, y, w, h, 0, 0, w, h);
     return out;
   }
@@ -1748,7 +1838,7 @@
     doc.ops = [snap];
     doc.redoStack = [];
     doc.textRegionsDirty = true;
-    closeCropBar();
+    closeCropSelection();
     layoutDocCards();
     updateMeta();
     renderDoc(doc);
@@ -1756,7 +1846,7 @@
   });
 
   // =========================================================================
-  // RENDERING (PER-DOCUMENT)
+  // RENDERING
   // =========================================================================
   function traceShape(c, s) {
     c.beginPath();
@@ -1776,20 +1866,13 @@
     if (s.points && s.points.length) {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const p of s.points) {
-        if (p.x < minX) minX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y > maxY) maxY = p.y;
+        if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
       }
       const pad = s.size ? s.size / 2 : 0;
       return { x: minX - pad, y: minY - pad, w: Math.max(1, maxX - minX + pad * 2), h: Math.max(1, maxY - minY + pad * 2) };
     }
-    return {
-      x: Math.min(s.x0, s.x1),
-      y: Math.min(s.y0, s.y1),
-      w: Math.max(1, Math.abs(s.x1 - s.x0)),
-      h: Math.max(1, Math.abs(s.y1 - s.y0))
-    };
+    return { x: Math.min(s.x0, s.x1), y: Math.min(s.y0, s.y1), w: Math.max(1, Math.abs(s.x1 - s.x0)), h: Math.max(1, Math.abs(s.y1 - s.y0)) };
   }
 
   function fillGradientRectOn(c, x, y, w, h, topColor, botColor) {
@@ -1801,34 +1884,19 @@
   }
 
   function applyBrushRedactOn(doc, s, style) {
-    const c = doc.ctx;
-    const w = doc.canvas.width, h = doc.canvas.height;
+    const c = doc.ctx, w = doc.canvas.width, h = doc.canvas.height;
     if (!s.points || !s.points.length) return;
     if (style === 'solid' || style === 'smart') {
-      c.save();
-      c.lineCap = 'round';
-      c.lineJoin = 'round';
-      c.lineWidth = s.size;
-      if (style === 'solid') {
-        c.strokeStyle = '#09090b';
-        c.fillStyle = '#09090b';
-      } else {
+      c.save(); c.lineCap = 'round'; c.lineJoin = 'round'; c.lineWidth = s.size;
+      if (style === 'solid') { c.strokeStyle = '#09090b'; c.fillStyle = '#09090b'; }
+      else {
         const b = shapeBounds(s);
         const bg = sampleTopBottomBg(doc.sourceCanvas, b.x, b.y, b.w, b.h);
         const col = `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`;
-        c.strokeStyle = col;
-        c.fillStyle = col;
+        c.strokeStyle = col; c.fillStyle = col;
       }
-      if (s.points.length === 1) {
-        c.beginPath();
-        c.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2);
-        c.fill();
-      } else {
-        c.beginPath();
-        c.moveTo(s.points[0].x, s.points[0].y);
-        for (let i = 1; i < s.points.length; i++) c.lineTo(s.points[i].x, s.points[i].y);
-        c.stroke();
-      }
+      if (s.points.length === 1) { c.beginPath(); c.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2); c.fill(); }
+      else { c.beginPath(); c.moveTo(s.points[0].x, s.points[0].y); for (let i = 1; i < s.points.length; i++) c.lineTo(s.points[i].x, s.points[i].y); c.stroke(); }
       c.restore();
       return;
     }
@@ -1838,13 +1906,8 @@
     const mctx = maskCanvas.getContext('2d');
     mctx.lineCap = 'round'; mctx.lineJoin = 'round'; mctx.lineWidth = s.size;
     mctx.strokeStyle = '#ffffff'; mctx.fillStyle = '#ffffff';
-    if (s.points.length === 1) {
-      mctx.beginPath(); mctx.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2); mctx.fill();
-    } else {
-      mctx.beginPath(); mctx.moveTo(s.points[0].x, s.points[0].y);
-      for (let i = 1; i < s.points.length; i++) mctx.lineTo(s.points[i].x, s.points[i].y);
-      mctx.stroke();
-    }
+    if (s.points.length === 1) { mctx.beginPath(); mctx.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2); mctx.fill(); }
+    else { mctx.beginPath(); mctx.moveTo(s.points[0].x, s.points[0].y); for (let i = 1; i < s.points.length; i++) mctx.lineTo(s.points[i].x, s.points[i].y); mctx.stroke(); }
 
     const fxCanvas = document.createElement('canvas');
     fxCanvas.width = w; fxCanvas.height = h;
@@ -1852,16 +1915,13 @@
     if (style === 'mosaic') {
       const scale = 0.055;
       const tmp = document.createElement('canvas');
-      tmp.width = Math.max(1, Math.floor(w * scale));
-      tmp.height = Math.max(1, Math.floor(h * scale));
+      tmp.width = Math.max(1, Math.floor(w * scale)); tmp.height = Math.max(1, Math.floor(h * scale));
       tmp.getContext('2d').drawImage(doc.sourceCanvas, 0, 0, tmp.width, tmp.height);
       fctx.imageSmoothingEnabled = false;
       fctx.drawImage(tmp, 0, 0, w, h);
     } else {
       const blurPx = Math.max(10, Math.round(Math.min(w, h) * 0.02));
-      fctx.filter = `blur(${blurPx}px)`;
-      fctx.drawImage(doc.sourceCanvas, 0, 0);
-      fctx.filter = 'none';
+      fctx.filter = `blur(${blurPx}px)`; fctx.drawImage(doc.sourceCanvas, 0, 0); fctx.filter = 'none';
     }
     fctx.globalCompositeOperation = 'destination-in';
     fctx.drawImage(maskCanvas, 0, 0);
@@ -1870,36 +1930,22 @@
 
   function applyRedactFillOn(doc, s, style) {
     if (s.type === 'brush') { applyBrushRedactOn(doc, s, style); return; }
-    const c = doc.ctx;
-    const w = doc.canvas.width, h = doc.canvas.height;
-    c.save();
-    traceShape(c, s);
-    c.clip();
-
-    if (style === 'solid') {
-      c.fillStyle = '#09090b';
-      c.fillRect(0, 0, w, h);
-    } else if (style === 'smart') {
+    const c = doc.ctx, w = doc.canvas.width, h = doc.canvas.height;
+    c.save(); traceShape(c, s); c.clip();
+    if (style === 'solid') { c.fillStyle = '#09090b'; c.fillRect(0, 0, w, h); }
+    else if (style === 'smart') {
       const b = shapeBounds(s);
       const bg = sampleTopBottomBg(doc.sourceCanvas, b.x, b.y, b.w, b.h);
-      fillGradientRectOn(c, b.x - 2, b.y - 2, b.w + 4, b.h + 4,
-        `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
-        `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`
-      );
+      fillGradientRectOn(c, b.x - 2, b.y - 2, b.w + 4, b.h + 4, `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`, `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`);
     } else if (style === 'mosaic') {
       const scale = 0.055;
       const tmp = document.createElement('canvas');
-      tmp.width = Math.max(1, Math.floor(w * scale));
-      tmp.height = Math.max(1, Math.floor(h * scale));
+      tmp.width = Math.max(1, Math.floor(w * scale)); tmp.height = Math.max(1, Math.floor(h * scale));
       tmp.getContext('2d').drawImage(doc.sourceCanvas, 0, 0, tmp.width, tmp.height);
-      c.imageSmoothingEnabled = false;
-      c.drawImage(tmp, 0, 0, w, h);
-      c.imageSmoothingEnabled = true;
+      c.imageSmoothingEnabled = false; c.drawImage(tmp, 0, 0, w, h); c.imageSmoothingEnabled = true;
     } else if (style === 'blur') {
       const blurPx = Math.max(10, Math.round(Math.min(w, h) * 0.02));
-      c.filter = `blur(${blurPx}px)`;
-      c.drawImage(doc.sourceCanvas, 0, 0);
-      c.filter = 'none';
+      c.filter = `blur(${blurPx}px)`; c.drawImage(doc.sourceCanvas, 0, 0); c.filter = 'none';
     }
     c.restore();
   }
@@ -1912,52 +1958,68 @@
       const headLen = Math.max(16, op.size * 3.4);
       c.strokeStyle = op.color; c.fillStyle = op.color;
       c.lineWidth = op.size; c.lineCap = 'round'; c.lineJoin = 'round';
-      c.beginPath();
-      c.moveTo(op.x0, op.y0);
+      c.beginPath(); c.moveTo(op.x0, op.y0);
       c.lineTo(op.x1 - Math.cos(angle) * (headLen * 0.55), op.y1 - Math.sin(angle) * (headLen * 0.55));
       c.stroke();
-      c.beginPath();
-      c.moveTo(op.x1, op.y1);
+      c.beginPath(); c.moveTo(op.x1, op.y1);
       c.lineTo(op.x1 - headLen * Math.cos(angle - Math.PI / 6.5), op.y1 - headLen * Math.sin(angle - Math.PI / 6.5));
       c.lineTo(op.x1 - headLen * Math.cos(angle + Math.PI / 6.5), op.y1 - headLen * Math.sin(angle + Math.PI / 6.5));
-      c.closePath();
-      c.fill();
+      c.closePath(); c.fill();
     } else if (op.type === 'highlight' && op.points && op.points.length) {
-      c.globalAlpha = 0.36;
-      c.strokeStyle = op.color; c.fillStyle = op.color;
+      c.globalAlpha = 0.36; c.strokeStyle = op.color; c.fillStyle = op.color;
       c.lineWidth = op.size; c.lineCap = 'round'; c.lineJoin = 'round';
-      if (op.points.length === 1) {
-        c.beginPath(); c.arc(op.points[0].x, op.points[0].y, op.size / 2, 0, Math.PI * 2); c.fill();
-      } else {
-        c.beginPath(); c.moveTo(op.points[0].x, op.points[0].y);
-        for (let i = 1; i < op.points.length; i++) c.lineTo(op.points[i].x, op.points[i].y);
-        c.stroke();
-      }
+      if (op.points.length === 1) { c.beginPath(); c.arc(op.points[0].x, op.points[0].y, op.size / 2, 0, Math.PI * 2); c.fill(); }
+      else { c.beginPath(); c.moveTo(op.points[0].x, op.points[0].y); for (let i = 1; i < op.points.length; i++) c.lineTo(op.points[i].x, op.points[i].y); c.stroke(); }
     }
     c.restore();
   }
 
   function drawTextOpOn(c, op) {
-    fillGradientRectOn(c, op.x, op.y, op.w, op.h, op.bgTop, op.bgBot);
+    // 1. Seamless inpainted background (fallback to gradient only if unavailable)
+    if (op.bgPatch && op.bgPatch.patchCanvas) {
+      c.drawImage(op.bgPatch.patchCanvas, op.bgPatch.x, op.bgPatch.y);
+    } else {
+      fillGradientRectOn(c, op.x, op.y, op.w, op.h, op.bgTop, op.bgBot);
+    }
+
+    if (!op.text) return;
+
     c.save();
-    c.fillStyle = op.fgColor;
     const styleStr = op.italic ? 'italic ' : '';
     const weightStr = op.bold ? '700 ' : '400 ';
-    c.font = `${styleStr}${weightStr}${op.fontSize}px ${fontStack(op.fontFamily)}`;
+    let fitSize = op.fontSize;
+    c.font = `${styleStr}${weightStr}${fitSize}px ${fontStack(op.fontFamily)}`;
+
+    // Auto-fit horizontally so replacement text never clips outside the original box
+    const maxAllowedW = Math.max(20, op.w * 1.06);
+    const measured = c.measureText(op.text).width;
+    if (measured > maxAllowedW && measured > 0) {
+      fitSize = Math.max(8, Math.floor(fitSize * (maxAllowedW / measured)));
+      c.font = `${styleStr}${weightStr}${fitSize}px ${fontStack(op.fontFamily)}`;
+    }
+
+    if (op.shadow) {
+      c.shadowColor = 'rgba(0, 0, 0, 0.58)';
+      c.shadowBlur = Math.max(3, Math.round(fitSize * 0.14));
+      c.shadowOffsetX = 0;
+      c.shadowOffsetY = Math.max(1, Math.round(fitSize * 0.05));
+    }
+
+    c.fillStyle = op.fgColor;
     c.textBaseline = 'middle';
     const align = op.align || 'left';
     c.textAlign = align;
-    let tx = op.x + 4;
+    let tx = op.x + 2;
     if (align === 'center') tx = op.x + op.w / 2;
-    else if (align === 'right') tx = op.x + op.w - 4;
-    c.fillText(op.text, tx, op.y + op.h / 2);
+    else if (align === 'right') tx = op.x + op.w - 2;
+
+    c.fillText(op.text, tx, op.y + op.h / 2 + 1);
     c.restore();
   }
 
   function renderDoc(doc) {
     if (!doc || !doc.sourceCanvas) return;
-    const c = doc.ctx;
-    const w = doc.canvas.width, h = doc.canvas.height;
+    const c = doc.ctx, w = doc.canvas.width, h = doc.canvas.height;
     const isActive = doc.id === activeDocId;
 
     c.clearRect(0, 0, w, h);
@@ -1969,28 +2031,21 @@
 
     const shapeRedacts = redactOps.filter(s => s.type !== 'brush');
     if (invertMode && shapeRedacts.length > 0) {
-      c.fillStyle = '#09090b';
-      c.fillRect(0, 0, w, h);
-      c.save();
-      c.beginPath();
+      c.fillStyle = '#09090b'; c.fillRect(0, 0, w, h);
+      c.save(); c.beginPath();
       shapeRedacts.forEach(s => {
-        if (s.type === 'rect') {
-          c.rect(Math.min(s.x0, s.x1), Math.min(s.y0, s.y1), Math.abs(s.x1 - s.x0), Math.abs(s.y1 - s.y0));
-        } else if (s.type === 'ellipse') {
+        if (s.type === 'rect') c.rect(Math.min(s.x0, s.x1), Math.min(s.y0, s.y1), Math.abs(s.x1 - s.x0), Math.abs(s.y1 - s.y0));
+        else if (s.type === 'ellipse') {
           const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
-          const rx = Math.max(1, Math.abs(s.x1 - s.x0) / 2);
-          const ry = Math.max(1, Math.abs(s.y1 - s.y0) / 2);
-          c.moveTo(cx + rx, cy);
-          c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          const rx = Math.max(1, Math.abs(s.x1 - s.x0) / 2), ry = Math.max(1, Math.abs(s.y1 - s.y0) / 2);
+          c.moveTo(cx + rx, cy); c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         } else if (s.type === 'lasso' && s.points.length > 1) {
           c.moveTo(s.points[0].x, s.points[0].y);
           for (let i = 1; i < s.points.length; i++) c.lineTo(s.points[i].x, s.points[i].y);
           c.closePath();
         }
       });
-      c.clip();
-      c.drawImage(doc.sourceCanvas, 0, 0);
-      c.restore();
+      c.clip(); c.drawImage(doc.sourceCanvas, 0, 0); c.restore();
       redactOps.filter(s => s.type === 'brush').forEach(s => applyRedactFillOn(doc, s, style));
     } else {
       c.drawImage(doc.sourceCanvas, 0, 0);
@@ -2005,15 +2060,12 @@
       if (op.kind === 'inpaint') {
         c.drawImage(op.patchCanvas, op.x, op.y);
       } else if (op.kind === 'move') {
-        fillGradientRectOn(c, op.sx, op.sy, op.w, op.h, op.bgTop, op.bgBot);
+        if (op.bgPatch && op.bgPatch.patchCanvas) c.drawImage(op.bgPatch.patchCanvas, op.bgPatch.x, op.bgPatch.y);
+        else fillGradientRectOn(c, op.sx, op.sy, op.w, op.h, op.bgTop, op.bgBot);
         c.drawImage(op.patchCanvas, op.dx, op.dy);
         if (op === activeMovePatch) {
-          c.save();
-          c.strokeStyle = '#f4f4f5';
-          c.setLineDash([6, 4]);
-          c.lineWidth = Math.max(2, w / 350);
-          c.strokeRect(op.dx, op.dy, op.w, op.h);
-          c.restore();
+          c.save(); c.strokeStyle = '#f4f4f5'; c.setLineDash([6, 4]);
+          c.lineWidth = Math.max(2, w / 350); c.strokeRect(op.dx, op.dy, op.w, op.h); c.restore();
         }
       } else if (op.kind === 'text') {
         drawTextOpOn(c, op);
@@ -2026,7 +2078,7 @@
       c.save();
       c.lineWidth = Math.max(1.5, w / 600);
       for (const r of doc.detectedTextRegions) {
-        c.fillStyle = 'rgba(16, 185, 129, 0.14)';
+        c.fillStyle = 'rgba(16, 185, 129, 0.13)';
         c.strokeStyle = 'rgba(16, 185, 129, 0.85)';
         c.fillRect(r.x, r.y, r.width, r.height);
         c.strokeRect(r.x, r.y, r.width, r.height);
@@ -2035,21 +2087,18 @@
     }
 
     if (isActive && pendingTextRect) {
-      if (textInput.value.length > 0) {
-        drawTextOpOn(c, {
-          x: pendingTextRect.x, y: pendingTextRect.y, w: pendingTextRect.w, h: pendingTextRect.h,
-          bgTop: pendingTextRect.bgTop, bgBot: pendingTextRect.bgBot,
-          text: textInput.value,
-          fontSize: parseInt(fontSizeInput.value, 10) || 24,
-          fontFamily: fontFamilySelect.value,
-          bold: textBold, italic: textItalic,
-          align: textAlignSelect.value,
-          fgColor: textColorInput.value
-        });
-      }
+      drawTextOpOn(c, {
+        x: pendingTextRect.x, y: pendingTextRect.y, w: pendingTextRect.w, h: pendingTextRect.h,
+        bgPatch: pendingTextRect.bgPatch, bgTop: pendingTextRect.bgTop, bgBot: pendingTextRect.bgBot,
+        text: textInput.value,
+        fontSize: parseInt(fontSizeInput.value, 10) || 24,
+        fontFamily: fontFamilySelect.value,
+        bold: textBold, italic: textItalic, shadow: textShadow,
+        align: textAlignSelect.value,
+        fgColor: textColorInput.value
+      });
       c.save();
-      c.strokeStyle = '#10b981';
-      c.setLineDash([5, 4]);
+      c.strokeStyle = '#10b981'; c.setLineDash([5, 4]);
       c.lineWidth = Math.max(2, w / 350);
       c.strokeRect(pendingTextRect.x, pendingTextRect.y, pendingTextRect.w, pendingTextRect.h);
       c.restore();
@@ -2062,8 +2111,7 @@
       c.fillRect(0, pendingCropRect.y + pendingCropRect.h, w, h - (pendingCropRect.y + pendingCropRect.h));
       c.fillRect(0, pendingCropRect.y, pendingCropRect.x, pendingCropRect.h);
       c.fillRect(pendingCropRect.x + pendingCropRect.w, pendingCropRect.y, w - (pendingCropRect.x + pendingCropRect.w), pendingCropRect.h);
-      c.strokeStyle = '#10b981';
-      c.setLineDash([6, 4]);
+      c.strokeStyle = '#10b981'; c.setLineDash([6, 4]);
       c.lineWidth = Math.max(2, w / 350);
       c.strokeRect(pendingCropRect.x, pendingCropRect.y, pendingCropRect.w, pendingCropRect.h);
       c.restore();
@@ -2073,71 +2121,45 @@
       c.save();
       c.lineWidth = Math.max(2, w / 350);
       if (currentOp.kind === 'eraseSelect' && currentOp.points.length > 1) {
-        c.strokeStyle = '#10b981';
-        c.fillStyle = 'rgba(16, 185, 129, 0.2)';
-        c.setLineDash([6, 4]);
-        c.beginPath();
-        c.moveTo(currentOp.points[0].x, currentOp.points[0].y);
+        c.strokeStyle = '#10b981'; c.fillStyle = 'rgba(16, 185, 129, 0.22)'; c.setLineDash([6, 4]);
+        c.beginPath(); c.moveTo(currentOp.points[0].x, currentOp.points[0].y);
         for (let i = 1; i < currentOp.points.length; i++) c.lineTo(currentOp.points[i].x, currentOp.points[i].y);
-        c.closePath();
-        c.fill();
-        c.stroke();
+        c.closePath(); c.fill(); c.stroke();
+      } else if (currentOp.kind === 'eraseBrushSelect' && currentOp.points.length >= 1) {
+        c.strokeStyle = 'rgba(16, 185, 129, 0.55)'; c.fillStyle = 'rgba(16, 185, 129, 0.55)';
+        c.lineWidth = currentOp.size; c.lineCap = 'round'; c.lineJoin = 'round';
+        if (currentOp.points.length === 1) { c.beginPath(); c.arc(currentOp.points[0].x, currentOp.points[0].y, currentOp.size / 2, 0, Math.PI * 2); c.fill(); }
+        else { c.beginPath(); c.moveTo(currentOp.points[0].x, currentOp.points[0].y); for (let i = 1; i < currentOp.points.length; i++) c.lineTo(currentOp.points[i].x, currentOp.points[i].y); c.stroke(); }
       } else if (currentOp.kind === 'select') {
-        c.strokeStyle = '#f4f4f5';
-        c.setLineDash([6, 4]);
-        c.strokeRect(
-          Math.min(currentOp.x0, currentOp.x1),
-          Math.min(currentOp.y0, currentOp.y1),
-          Math.abs(currentOp.x1 - currentOp.x0),
-          Math.abs(currentOp.y1 - currentOp.y0)
-        );
+        c.strokeStyle = '#f4f4f5'; c.setLineDash([6, 4]);
+        c.strokeRect(Math.min(currentOp.x0, currentOp.x1), Math.min(currentOp.y0, currentOp.y1), Math.abs(currentOp.x1 - currentOp.x0), Math.abs(currentOp.y1 - currentOp.y0));
       } else {
-        c.strokeStyle = '#f4f4f5';
-        traceShape(c, currentOp);
-        c.stroke();
+        c.strokeStyle = '#f4f4f5'; traceShape(c, currentOp); c.stroke();
       }
       c.restore();
     }
   }
 
-  function renderActive() {
-    const doc = getActiveDoc();
-    if (doc) renderDoc(doc);
-  }
-
-  function renderAll() {
-    for (const d of docs) renderDoc(d);
-  }
+  function renderActive() { const doc = getActiveDoc(); if (doc) renderDoc(doc); }
+  function renderAll() { for (const d of docs) renderDoc(d); }
 
   // =========================================================================
-  // MULTI-FORMAT & MULTI-PAGE PDF ENCODERS
+  // ENCODERS & DELIVERY (DIRECT SHARE + MULTI-FORMAT SAVE)
   // =========================================================================
   function encodeBmpBlob(srcCanvas) {
     const w = srcCanvas.width, h = srcCanvas.height;
     const pixels = srcCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
     const rowStride = (w * 3 + 3) & ~3;
-    const imgSize = rowStride * h;
-    const fileSize = 54 + imgSize;
-    const buf = new ArrayBuffer(fileSize);
-    const dv = new DataView(buf);
-    const u8 = new Uint8Array(buf);
-
+    const imgSize = rowStride * h, fileSize = 54 + imgSize;
+    const buf = new ArrayBuffer(fileSize), dv = new DataView(buf), u8 = new Uint8Array(buf);
     u8[0] = 0x42; u8[1] = 0x4d;
-    dv.setUint32(2, fileSize, true);
-    dv.setUint32(10, 54, true);
-    dv.setUint32(14, 40, true);
-    dv.setInt32(18, w, true);
-    dv.setInt32(22, h, true);
-    dv.setUint16(26, 1, true);
-    dv.setUint16(28, 24, true);
-    dv.setUint32(34, imgSize, true);
-
+    dv.setUint32(2, fileSize, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true);
+    dv.setInt32(18, w, true); dv.setInt32(22, h, true);
+    dv.setUint16(26, 1, true); dv.setUint16(28, 24, true); dv.setUint32(34, imgSize, true);
     for (let y = 0; y < h; y++) {
-      const dstRow = 54 + (h - 1 - y) * rowStride;
-      const srcRow = y * w * 4;
+      const dstRow = 54 + (h - 1 - y) * rowStride, srcRow = y * w * 4;
       for (let x = 0; x < w; x++) {
-        const s = srcRow + x * 4;
-        const d = dstRow + x * 3;
+        const s = srcRow + x * 4, d = dstRow + x * 3;
         u8[d] = pixels[s + 2]; u8[d + 1] = pixels[s + 1]; u8[d + 2] = pixels[s];
       }
     }
@@ -2145,73 +2167,47 @@
   }
 
   async function encodeIcoBlob(srcCanvas) {
-    const size = 256;
-    const icoCanvas = document.createElement('canvas');
+    const size = 256, icoCanvas = document.createElement('canvas');
     icoCanvas.width = size; icoCanvas.height = size;
-    const ictx = icoCanvas.getContext('2d');
     const scale = Math.min(size / srcCanvas.width, size / srcCanvas.height);
-    const dw = Math.round(srcCanvas.width * scale);
-    const dh = Math.round(srcCanvas.height * scale);
-    ictx.drawImage(srcCanvas, (size - dw) >> 1, (size - dh) >> 1, dw, dh);
-
+    const dw = Math.round(srcCanvas.width * scale), dh = Math.round(srcCanvas.height * scale);
+    icoCanvas.getContext('2d').drawImage(srcCanvas, (size - dw) >> 1, (size - dh) >> 1, dw, dh);
     const pngBlob = await new Promise(r => icoCanvas.toBlob(r, 'image/png'));
     const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-    const buf = new ArrayBuffer(22 + pngBytes.length);
-    const dv = new DataView(buf);
-    dv.setUint16(2, 1, true); dv.setUint16(4, 1, true);
-    dv.setUint16(10, 1, true); dv.setUint16(12, 32, true);
+    const buf = new ArrayBuffer(22 + pngBytes.length), dv = new DataView(buf);
+    dv.setUint16(2, 1, true); dv.setUint16(4, 1, true); dv.setUint16(10, 1, true); dv.setUint16(12, 32, true);
     dv.setUint32(14, pngBytes.length, true); dv.setUint32(18, 22, true);
     new Uint8Array(buf, 22).set(pngBytes);
     return new Blob([buf], { type: 'image/x-icon' });
   }
 
   async function encodeMultiPagePdfBlob(canvases, quality) {
-    const enc = new TextEncoder();
-    const parts = [];
-    const offsets = [0];
+    const enc = new TextEncoder(), parts = [], offsets = [0];
     let len = 0;
     const pushStr = s => { const b = enc.encode(s); parts.push(b); len += b.length; };
     const pushBytes = b => { parts.push(b); len += b.length; };
-
     const pages = [];
     for (const src of canvases) {
       const flat = document.createElement('canvas');
       flat.width = src.width; flat.height = src.height;
       const fctx = flat.getContext('2d');
-      fctx.fillStyle = '#ffffff'; fctx.fillRect(0, 0, flat.width, flat.height);
-      fctx.drawImage(src, 0, 0);
+      fctx.fillStyle = '#ffffff'; fctx.fillRect(0, 0, flat.width, flat.height); fctx.drawImage(src, 0, 0);
       const jpegBlob = await new Promise(r => flat.toBlob(r, 'image/jpeg', quality));
       const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
-      const maxPt = 595.28;
-      const scale = Math.min(1, maxPt / flat.width);
-      pages.push({
-        w: flat.width, h: flat.height,
-        ptW: +(flat.width * scale).toFixed(2),
-        ptH: +(flat.height * scale).toFixed(2),
-        jpegBytes
-      });
+      const scale = Math.min(1, 595.28 / flat.width);
+      pages.push({ w: flat.width, h: flat.height, ptW: +(flat.width * scale).toFixed(2), ptH: +(flat.height * scale).toFixed(2), jpegBytes });
     }
-
     pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
-    offsets.push(len);
-    pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-    const kidsRefs = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
-    offsets.push(len);
-    pushStr(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pages.length} >>\nendobj\n`);
-
+    offsets.push(len); pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+    offsets.push(len); pushStr(`2 0 obj\n<< /Type /Pages /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] /Count ${pages.length} >>\nendobj\n`);
     pages.forEach((p, i) => {
       const pageId = 3 + i * 3, imgId = 4 + i * 3, contentId = 5 + i * 3;
-      offsets.push(len);
-      pushStr(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.ptW} ${p.ptH}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`);
-      offsets.push(len);
-      pushStr(`${imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpegBytes.length} >>\nstream\n`);
-      pushBytes(p.jpegBytes);
-      pushStr('\nendstream\nendobj\n');
-      const contentStream = `q\n${p.ptW} 0 0 ${p.ptH} 0 0 cm\n/Im0 Do\nQ\n`;
-      offsets.push(len);
-      pushStr(`${contentId} 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
+      offsets.push(len); pushStr(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.ptW} ${p.ptH}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`);
+      offsets.push(len); pushStr(`${imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpegBytes.length} >>\nstream\n`);
+      pushBytes(p.jpegBytes); pushStr('\nendstream\nendobj\n');
+      const cs = `q\n${p.ptW} 0 0 ${p.ptH} 0 0 cm\n/Im0 Do\nQ\n`;
+      offsets.push(len); pushStr(`${contentId} 0 obj\n<< /Length ${cs.length} >>\nstream\n${cs}endstream\nendobj\n`);
     });
-
     const xrefStart = len;
     pushStr(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
     for (let i = 1; i < offsets.length; i++) pushStr(String(offsets[i]).padStart(10, '0') + ' 00000 n \n');
@@ -2223,19 +2219,15 @@
     if (mime === 'image/bmp') return encodeBmpBlob(srcCanvas);
     if (mime === 'image/x-icon') return encodeIcoBlob(srcCanvas);
     if (mime === 'application/pdf') return encodeMultiPagePdfBlob([srcCanvas], quality);
-
     let targetCanvas = srcCanvas;
     if (mime === 'image/jpeg') {
       targetCanvas = document.createElement('canvas');
       targetCanvas.width = srcCanvas.width; targetCanvas.height = srcCanvas.height;
       const tctx = targetCanvas.getContext('2d');
-      tctx.fillStyle = '#ffffff'; tctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
-      tctx.drawImage(srcCanvas, 0, 0);
+      tctx.fillStyle = '#ffffff'; tctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height); tctx.drawImage(srcCanvas, 0, 0);
     }
-
     const blob = await new Promise(resolve => targetCanvas.toBlob(resolve, mime, quality));
-    if (blob) return blob;
-    return new Promise(resolve => srcCanvas.toBlob(resolve, 'image/png'));
+    return blob || new Promise(resolve => srcCanvas.toBlob(resolve, 'image/png'));
   }
 
   function blobToBase64(blob) {
@@ -2247,9 +2239,6 @@
     });
   }
 
-  // =========================================================================
-  // DELIVER (DIRECT SHARE OR SAVE)
-  // =========================================================================
   async function deliverBlob(blob, resolvedMime, filename, action, silent = false) {
     const bridge = androidBridge();
 
@@ -2261,6 +2250,8 @@
           if (!silent) setStatus(`Doğrudan paylaşıldı (${filename})`);
           return true;
         }
+        if (!silent) setStatus(`Paylaşım hatası: ${res}`);
+        return false;
       }
       if (navigator.canShare && navigator.share) {
         try {
@@ -2281,7 +2272,7 @@
           return true;
         } catch (_) {}
       }
-      if (!silent) setStatus('Bu ortamda doğrudan paylaşım desteklenmiyor; Kaydet ile indirebilirsiniz');
+      if (!silent) setStatus('Doğrudan paylaşım bu tarayıcıda desteklenmiyor');
       return false;
     }
 
@@ -2314,10 +2305,7 @@
     if (isTauri) {
       try {
         const b64 = await blobToBase64(blob);
-        const savedPath = await window.__TAURI_INTERNALS__.invoke('save_image_bytes', {
-          imageBase64: b64,
-          filename
-        });
+        const savedPath = await window.__TAURI_INTERNALS__.invoke('save_image_bytes', { imageBase64: b64, filename });
         if (!silent) setStatus(`Kaydedildi: ${savedPath}`);
         return true;
       } catch (_) {}
@@ -2326,9 +2314,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2500);
     if (!silent) setStatus(`İndirildi: ${filename}`);
     return true;
@@ -2336,8 +2322,7 @@
 
   async function exportAndDeliver(targetCanvas, requestedMime, quality, baseName, action) {
     const doc = getActiveDoc();
-    const fallbackMime = doc ? doc.mime : 'image/png';
-    const resolvedMime = requestedMime === 'same' ? fallbackMime : requestedMime;
+    const resolvedMime = requestedMime === 'same' ? (doc ? doc.mime : 'image/png') : requestedMime;
     const ext = MIME_TO_EXT[resolvedMime] || 'png';
     const safeBase = (baseName || 'veilshot_clean').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'veilshot_clean';
     const filename = `${safeBase}.${ext}`;
@@ -2352,7 +2337,7 @@
     const doc = getActiveDoc();
     if (!doc) return;
     commitMovePatch();
-    closeTextBar();
+    closeTextEditor();
     const clean = renderCleanCanvasForDoc(doc);
     const chosenFmt = exportFormatSelect.value;
     const q = (parseInt(exportQualityInput.value, 10) || 92) / 100;
@@ -2375,7 +2360,7 @@
     const doc = getActiveDoc();
     if (!doc) return;
     commitMovePatch();
-    closeTextBar();
+    closeTextEditor();
     exportTargetMode = mode;
     exportModalTitle.textContent = mode === 'crop' ? 'Seçili Parçayı Kaydet' : 'Görseli Kaydet';
     exportNameInput.value = mode === 'crop' ? `${doc.baseName}_parca` : `${doc.baseName}_clean`;
@@ -2383,9 +2368,7 @@
     exportModal.classList.add('open');
   }
 
-  function closeExportModal() {
-    exportModal.classList.remove('open');
-  }
+  function closeExportModal() { exportModal.classList.remove('open'); }
 
   downloadBtn.addEventListener('click', () => openExportModal('full'));
   closeExportModalBtn.addEventListener('click', closeExportModal);
@@ -2408,9 +2391,7 @@
   modalSaveBtn.addEventListener('click', () => runModalExport('save'));
   modalShareBtn.addEventListener('click', () => runModalExport('share'));
 
-  // =========================================================================
-  // BATCH PROCESSING MODAL
-  // =========================================================================
+  // Batch Modal
   function updateBatchUI() {
     const fmt = batchFormatSelect.value;
     const needsQ = fmt === 'image/jpeg' || fmt === 'image/webp' || fmt === 'application/pdf';
@@ -2424,16 +2405,13 @@
   }
 
   function renderBatchList() {
-    batchCountText.textContent = batchFiles.length
-      ? `${batchFiles.length} görsel seçildi`
-      : 'Henüz görsel seçilmedi';
+    batchCountText.textContent = batchFiles.length ? `${batchFiles.length} görsel seçildi` : 'Henüz görsel seçilmedi';
     batchFileList.innerHTML = '';
     batchFileList.classList.toggle('has-items', batchFiles.length > 0);
     batchFiles.forEach(f => {
       const row = document.createElement('div');
       row.className = 'batch-item';
-      const kb = Math.max(1, Math.round(f.size / 1024));
-      row.innerHTML = `<span>${f.name.replace(/[<>&]/g, '')}</span><span>${kb} KB</span>`;
+      row.innerHTML = `<span>${f.name.replace(/[<>&]/g, '')}</span><span>${Math.max(1, Math.round(f.size / 1024))} KB</span>`;
       batchFileList.appendChild(row);
     });
     updateBatchUI();
@@ -2459,9 +2437,7 @@
     const fmt = batchFormatSelect.value;
     const q = (parseInt(batchQualityInput.value, 10) || 90) / 100;
     const maxW = parseInt(batchResizeSelect.value, 10) || 0;
-
-    batchRunBtn.disabled = true;
-    batchSharePdfBtn.disabled = true;
+    batchRunBtn.disabled = true; batchSharePdfBtn.disabled = true;
 
     try {
       if (fmt === 'application/pdf') {
@@ -2471,8 +2447,7 @@
           canvases.push(await decodeBlobToCanvas(batchFiles[i], maxW));
         }
         const pdfBlob = await encodeMultiPagePdfBlob(canvases, q);
-        const ts = Math.floor(Date.now() / 1000);
-        const filename = `veilshot_toplu_${ts}.pdf`;
+        const filename = `veilshot_toplu_${Math.floor(Date.now() / 1000)}.pdf`;
         await deliverBlob(pdfBlob, 'application/pdf', filename, action, false);
         batchStatusText.textContent = `${batchFiles.length} sayfalık temiz PDF hazır (${filename})`;
       } else {
@@ -2501,6 +2476,6 @@
   batchRunBtn.addEventListener('click', () => runBatch('save'));
   batchSharePdfBtn.addEventListener('click', () => runBatch('share'));
 
-  updateDrawBar();
+  syncSubBars();
   syncToolbarAvailability();
 })();

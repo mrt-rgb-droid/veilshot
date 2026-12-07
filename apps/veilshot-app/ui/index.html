@@ -19,7 +19,7 @@
     <div class="actions">
       <label class="btn" for="fileInput" title="Bir veya birden fazla görsel ekle">
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-        Aç / Ekle
+        Aç
       </label>
       <input id="fileInput" class="sr-only" type="file" accept="image/*" multiple />
       <button id="batchBtn" title="Çoklu EXIF temizle, dönüştür veya tek PDF yap">
@@ -39,82 +39,100 @@
     </div>
   </header>
 
+  <!-- Clean 6-Mode Primary Toolbar -->
   <div class="toolbar">
-    <button class="tool" data-tool="pan" title="Gezin / Kaydır (V veya Boşluk)">
-      <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
-      Gezin
-    </button>
-    <div class="sep"></div>
-    <button class="tool active" data-tool="brush" title="Hızlı Sansür Fırçası (B)">
-      <svg viewBox="0 0 24 24"><path d="M18.37 2.63 14 7l-1.59-1.59a2 2 0 0 0-2.82 0L8 7l9 9 1.59-1.59a2 2 0 0 0 0-2.82L17 10l4.37-4.37a2.12 2.12 0 1 0-3-3Z"/><path d="M9 8c-2 3-4 3.5-7 4l8 10c2-1 6-5 6-7"/></svg>
-      Fırça
-    </button>
-    <button class="tool" data-tool="erase" title="Logo / Nesne Temizle (E)">
-      <svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
-      Nesne Kaldır
-    </button>
-    <button class="tool" data-tool="lasso" title="Serbest Çizim (L)">
-      <svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 0 1-2-4"/><path d="M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1"/></svg>
-      Serbest
-    </button>
-    <button class="tool" data-tool="ellipse" title="Yuvarlak / Oval (C)">
-      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
-      Yuvarlak
-    </button>
-    <button class="tool" data-tool="rect" title="Dikdörtgen (R)">
-      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/></svg>
-      Kutu
-    </button>
-    <div class="sep"></div>
-    <button class="tool" data-tool="arrow" title="Ok İşaretleyici (A)">
-      <svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/></svg>
-      Ok
-    </button>
-    <button class="tool" data-tool="highlight" title="Fosforlu Vurgu (H)">
-      <svg viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>
-      Vurgu
-    </button>
-    <div class="sep"></div>
-    <button class="tool" data-tool="move" title="Kes &amp; Taşı (M)">
-      <svg viewBox="0 0 24 24"><polyline points="5 9 2 12 5 15"/><polyline points="9 5 12 2 15 5"/><polyline points="15 19 12 22 9 19"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
-      Kes &amp; Taşı
-    </button>
-    <button class="tool" data-tool="text" title="OCR Metin Düzenle (T)">
-      <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
-      Metin Düzenle
-    </button>
-    <button class="tool" data-tool="crop" title="Parça Kaydet / Kırp (X)">
-      <svg viewBox="0 0 24 24"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></svg>
-      Parça Kaydet
-    </button>
-    <div class="sep"></div>
-    <button id="invertBtn" title="Ters Sansür (I)">Ters Sansür</button>
-    <button id="autoScanBtn" style="display:none;" disabled title="IBAN, TCKN, Kart ve e-postaları OCR ile otomatik sansürle">OCR Sansür</button>
-    <button id="amountsBtn" style="display:none;" title="Para tutarlarını da gizle">Tutarlar</button>
+    <div class="mode-group">
+      <button class="mode-btn" data-mode="pan" title="Gezin / Kaydır (V veya Boşluk)">
+        <svg viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v4"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
+        Gezin
+      </button>
+      <button class="mode-btn active" data-mode="redact" title="Sansür Araçları (B / R / C / L)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+        Sansür
+      </button>
+      <button class="mode-btn" data-mode="erase" title="İçeriğe Duyarlı Logo / Nesne Kaldır (E)">
+        <svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg>
+        Kaldır
+      </button>
+      <button class="mode-btn" data-mode="text" title="OCR Metin Düzenle (T)">
+        <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+        Metin
+      </button>
+      <button class="mode-btn" data-mode="annotate" title="Ok &amp; Fosforlu Vurgu (A / H)">
+        <svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="19" y2="5"/><polyline points="10 5 19 5 19 14"/></svg>
+        İşaretle
+      </button>
+      <button class="mode-btn" data-mode="layout" title="Parça Kaydet / Kes &amp; Taşı (X / M)">
+        <svg viewBox="0 0 24 24"><path d="M6.13 1L6 16a2 2 0 0 0 2 2h15"/><path d="M1 6.13L16 6a2 2 0 0 1 2 2v15"/></svg>
+        Kırp &amp; Taşı
+      </button>
+    </div>
+
+    <div class="toolbar-right">
+      <button id="undoBtn" class="icon-only" title="Geri Al (Ctrl+Z)">
+        <svg viewBox="0 0 24 24"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+      </button>
+      <button id="redoBtn" class="icon-only" title="Yinele (Ctrl+Y)">
+        <svg viewBox="0 0 24 24"><polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+      </button>
+      <button id="compareBtn" title="Basılı tutarak orijinali gör">Orijinal</button>
+      <button id="clearBtn" title="Tüm düzenlemeleri temizle">Temizle</button>
+      <div class="sep"></div>
+      <div class="zoom-group" aria-label="Yakınlaştırma">
+        <button id="zoomOutBtn" title="Uzaklaştır">−</button>
+        <button id="zoomResetBtn" title="Sıfırla ve ortala">100%</button>
+        <button id="zoomInBtn" title="Yakınlaştır">+</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sub-bar 1: Redact Options -->
+  <div id="redactBar" class="context-bar" style="display:flex;">
+    <div class="seg-group">
+      <button class="sub-tool active" data-tool="brush" title="Fırça (B)">Fırça</button>
+      <button class="sub-tool" data-tool="rect" title="Kutu (R)">Kutu</button>
+      <button class="sub-tool" data-tool="ellipse" title="Yuvarlak (C)">Yuvarlak</button>
+      <button class="sub-tool" data-tool="lasso" title="Serbest (L)">Serbest</button>
+    </div>
     <select id="styleSelect" aria-label="Sansür stili">
       <option value="solid">Düz Blok</option>
       <option value="smart">Akıllı Dolgu</option>
       <option value="mosaic">Mozaik</option>
       <option value="blur">Bulanık</option>
     </select>
-    <div class="sep"></div>
-    <button id="undoBtn" title="Geri Al (Ctrl+Z)">Geri Al</button>
-    <button id="redoBtn" title="Yinele (Ctrl+Y)">Yinele</button>
-    <button id="compareBtn" title="Basılı tutarak orijinali gör">Orijinal</button>
-    <button id="clearBtn">Temizle</button>
-    <div class="sep"></div>
-    <div class="zoom-group" aria-label="Yakınlaştırma">
-      <button id="zoomOutBtn" title="Uzaklaştır">−</button>
-      <button id="zoomResetBtn" title="Görünümü sıfırla ve ortala">100%</button>
-      <button id="zoomInBtn" title="Yakınlaştır">+</button>
+    <div id="redactSizeWrap" class="inline-field">
+      <span class="bar-label">Boyut <strong id="strokeSizeVal">28</strong></span>
+      <input id="strokeSizeInput" type="range" min="8" max="90" value="28" style="width:90px;" />
     </div>
+    <button id="invertBtn" title="Ters Sansür (I)">Ters Sansür</button>
+    <button id="autoScanBtn" style="display:none;" disabled title="IBAN, TCKN, Kart ve e-postaları OCR ile otomatik sansürle">OCR Sansür</button>
+    <button id="amountsBtn" style="display:none;" title="Para tutarlarını da gizle">Tutarlar</button>
   </div>
 
-  <!-- Brush / Arrow / Highlight Options Bar -->
-  <div id="drawBar" class="context-bar" style="display:flex;">
-    <span class="bar-label">Kalınlık: <strong id="strokeSizeVal">28</strong></span>
-    <input id="strokeSizeInput" type="range" min="6" max="90" value="28" style="width:110px;" />
-    <div id="drawColors" class="swatch-row" style="display:none;">
+  <!-- Sub-bar 2: Content-Aware Erase Options -->
+  <div id="eraseBar" class="context-bar">
+    <div class="seg-group">
+      <button class="sub-tool active" data-tool="erase" title="Çember içine alarak kaldır">Çember</button>
+      <button class="sub-tool" data-tool="eraseBrush" title="Fırçayla boyayarak kaldır">Fırça</button>
+    </div>
+    <div id="eraseSizeWrap" class="inline-field" style="display:none;">
+      <span class="bar-label">Boyut <strong id="eraseSizeVal">34</strong></span>
+      <input id="eraseSizeInput" type="range" min="10" max="90" value="34" style="width:90px;" />
+    </div>
+    <span class="bar-label">İçeriğe duyarlı doku sentezi — logo veya nesneyi çevreleyin</span>
+  </div>
+
+  <!-- Sub-bar 3: Annotate Options -->
+  <div id="annotateBar" class="context-bar">
+    <div class="seg-group">
+      <button class="sub-tool active" data-tool="arrow" title="Ok (A)">Ok</button>
+      <button class="sub-tool" data-tool="highlight" title="Fosforlu Vurgu (H)">Vurgu</button>
+    </div>
+    <div class="inline-field">
+      <span class="bar-label">Kalınlık <strong id="annotateSizeVal">26</strong></span>
+      <input id="annotateSizeInput" type="range" min="8" max="80" value="26" style="width:90px;" />
+    </div>
+    <div id="drawColors" class="swatch-row">
       <button class="swatch-dot active" data-color="#ef4444" style="background:#ef4444" title="Kırmızı"></button>
       <button class="swatch-dot" data-color="#facc15" style="background:#facc15" title="Sarı"></button>
       <button class="swatch-dot" data-color="#10b981" style="background:#10b981" title="Yeşil"></button>
@@ -123,35 +141,44 @@
     </div>
   </div>
 
-  <!-- Text Edit Bar -->
+  <!-- Sub-bar 4: Layout (Crop & Move) -->
+  <div id="layoutBar" class="context-bar">
+    <div class="seg-group">
+      <button class="sub-tool active" data-tool="crop" title="Parça Kaydet / Kırp (X)">Parça Kaydet</button>
+      <button class="sub-tool" data-tool="move" title="Kes &amp; Taşı (M)">Kes &amp; Taşı</button>
+    </div>
+    <div id="cropActions" class="inline-field" style="display:none;">
+      <span id="cropInfo" class="badge">0 × 0 px</span>
+      <button id="saveCropBtn" class="primary">Parçayı Kaydet</button>
+      <button id="shareCropBtn">Parçayı Paylaş</button>
+      <button id="applyCropBtn">Görseli Kırp</button>
+      <button id="cancelCropBtn">İptal</button>
+    </div>
+  </div>
+
+  <!-- Sub-bar 5: Text Edit Bar -->
   <div id="textBar" class="context-bar">
-    <input id="textInput" type="text" placeholder="Yeni metni yazın..." autocomplete="off" />
-    <select id="fontFamilySelect" title="Yazı tipi (otomatik tahmin edilir)">
+    <input id="textInput" type="text" placeholder="Vurgulanan yazıya dokunun veya yeni metni yazın..." autocomplete="off" />
+    <select id="fontFamilySelect" title="Yazı tipi">
       <option value="sans">Sans</option>
-      <option value="serif">Serif</option>
-      <option value="mono">Mono</option>
+      <option value="serif">Serif (Afiş)</option>
+      <option value="display">Kalın Başlık</option>
+      <option value="condensed">Dar (Condensed)</option>
+      <option value="mono">Mono (Kod)</option>
     </select>
-    <button id="boldToggleBtn" title="Kalın (otomatik algılanır)"><b>B</b></button>
+    <button id="boldToggleBtn" title="Kalın"><b>B</b></button>
     <button id="italicToggleBtn" title="İtalik"><i>I</i></button>
+    <button id="shadowToggleBtn" title="Yazı gölgesi (otomatik algılanır)">Gölge</button>
     <select id="textAlignSelect" title="Hizalama">
       <option value="left">Sol</option>
       <option value="center">Orta</option>
       <option value="right">Sağ</option>
     </select>
-    <input id="fontSizeInput" type="number" min="8" max="200" value="24" style="width:62px;" title="Yazı boyutu (px)" />
-    <input id="textColorInput" type="color" value="#111113" class="color-swatch" title="Yazı rengi (otomatik algılanır)" />
-    <button id="rescanTextBtn" title="Görseldeki yazıları yeniden tara">Yeniden Tara</button>
+    <input id="fontSizeInput" type="number" min="8" max="240" value="28" style="width:62px;" title="Boyut (px)" />
+    <input id="textColorInput" type="color" value="#111113" class="color-swatch" title="Yazı rengi" />
+    <button id="rescanTextBtn" title="Yazıları yeniden tara">Yeniden Tara</button>
     <button id="applyTextBtn" class="primary">Uygula</button>
     <button id="cancelTextBtn">İptal</button>
-  </div>
-
-  <!-- Crop / Extract Bar -->
-  <div id="cropBar" class="context-bar">
-    <span id="cropInfo" class="badge">0 × 0 px</span>
-    <button id="saveCropBtn" class="primary">Parçayı Kaydet</button>
-    <button id="shareCropBtn">Parçayı Paylaş</button>
-    <button id="applyCropBtn">Görseli Buna Kırp</button>
-    <button id="cancelCropBtn">İptal</button>
   </div>
 
   <div id="warnBar" class="warn-bar">
@@ -161,7 +188,7 @@
   <main id="dropArea">
     <div id="emptyState" class="dropzone">
       <strong style="color:var(--text); font-size:0.96rem;">Görsel açın veya yapıştırın</strong>
-      <p>Üstten <b>Aç / Ekle</b> ile bir veya birden fazla görsel seçip yan yana düzenleyin, Android'de <b>Paylaş -&gt; VeilShot</b> kullanın ya da <b>Ctrl+V</b> ile yapıştırın.</p>
+      <p>Üstten <b>Aç</b> ile bir veya birden fazla görsel seçip yan yana düzenleyin, Android'de <b>Paylaş -&gt; VeilShot</b> kullanın ya da <b>Ctrl+V</b> ile yapıştırın.</p>
     </div>
     <div id="viewport" class="viewport">
       <div id="canvasStage" class="canvas-stage"></div>

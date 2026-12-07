@@ -40,7 +40,7 @@ body {
 }
 
 header {
-  height: 52px;
+  height: 50px;
   padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -84,23 +84,59 @@ header {
 .actions::-webkit-scrollbar { display: none; }
 
 .toolbar {
-  padding: 8px 12px;
+  padding: 7px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 10px;
   overflow-x: auto;
   flex-shrink: 0;
   scrollbar-width: none;
 }
 .toolbar::-webkit-scrollbar { display: none; }
 
+.mode-group, .toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.seg-group {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-group button {
+  border: none;
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-size: 0.79rem;
+}
+
+.seg-group button.active {
+  background: var(--active-bg);
+  color: var(--active-fg);
+}
+
+.inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .sep {
   width: 1px;
   height: 20px;
   background: var(--border);
-  margin: 0 3px;
+  margin: 0 2px;
   flex-shrink: 0;
 }
 
@@ -123,7 +159,7 @@ button, label.btn {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 6px 10px;
-  font-size: 0.82rem;
+  font-size: 0.81rem;
   font-weight: 500;
   cursor: pointer;
   display: inline-flex;
@@ -131,6 +167,10 @@ button, label.btn {
   gap: 6px;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+button.icon-only {
+  padding: 6px 8px;
 }
 
 button:hover:not(:disabled), label.btn:hover { background: var(--surface-hover); }
@@ -149,13 +189,13 @@ select, input[type="text"], input[type="number"] {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 0.82rem;
+  padding: 5px 8px;
+  font-size: 0.8rem;
 }
 
 .color-swatch {
-  width: 34px;
-  height: 32px;
+  width: 32px;
+  height: 30px;
   padding: 2px;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -164,7 +204,7 @@ select, input[type="text"], input[type="number"] {
 }
 
 .bar-label {
-  font-size: 0.78rem;
+  font-size: 0.77rem;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -210,20 +250,22 @@ svg {
 
 .context-bar {
   display: none;
-  padding: 7px 12px;
+  padding: 6px 12px;
   background: #1b1f27;
   border-bottom: 1px solid var(--border);
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  overflow-x: auto;
   flex-shrink: 0;
+  scrollbar-width: none;
 }
+.context-bar::-webkit-scrollbar { display: none; }
 
 .context-bar input[type="text"] { flex: 1; min-width: 150px; }
 .context-bar input[type="range"] { accent-color: var(--accent); }
 
 .badge {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-family: ui-monospace, Menlo, Consolas, monospace;
   padding: 4px 8px;
   border-radius: 5px;
@@ -301,9 +343,7 @@ main.dragover {
   transition: border-color 0.12s ease;
 }
 
-.doc-card.active {
-  border-color: var(--accent);
-}
+.doc-card.active { border-color: var(--accent); }
 
 .doc-card-head {
   width: 100%;
@@ -341,9 +381,9 @@ main.dragover {
 }
 
 footer {
-  height: 30px;
+  height: 28px;
   padding: 0 12px;
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   color: var(--muted);
   background: var(--surface);
   border-top: 1px solid var(--border);
