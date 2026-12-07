@@ -9,9 +9,9 @@
   const shareBtn = document.getElementById('shareBtn');
   const downloadBtn = document.getElementById('downloadBtn');
   const dropArea = document.getElementById('dropArea');
-  const canvas = document.getElementById('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const emptyState = document.getElementById('emptyState');
+  const viewport = document.getElementById('viewport');
+  const canvasStage = document.getElementById('canvasStage');
   const autoScanBtn = document.getElementById('autoScanBtn');
   const amountsBtn = document.getElementById('amountsBtn');
   const styleSelect = document.getElementById('styleSelect');
@@ -74,15 +74,16 @@
   const batchSharePdfBtn = document.getElementById('batchSharePdfBtn');
   const batchRunBtn = document.getElementById('batchRunBtn');
 
-  // Show OCR Auto-Redact button on both Desktop Tauri (Tesseract) and Android (Offline ML Kit)
   if (isTauri || androidBridge()) {
     autoScanBtn.style.display = 'inline-flex';
     amountsBtn.style.display = 'inline-flex';
   }
 
-  let sourceCanvas = null;
-  let originalMime = 'image/png';
-  let originalBaseName = 'veilshot';
+  // Multi-document workspace state
+  let docs = [];
+  let activeDocId = null;
+  let nextDocId = 1;
+
   let tool = 'brush';
   let invertMode = false;
   let hideAmounts = false;
@@ -90,12 +91,21 @@
   let textItalic = false;
   let strokeSize = 28;
   let drawColor = '#ef4444';
-  let zoomLevel = 1;
 
-  let ops = [];
-  let redoStack = [];
+  // Smooth stage pan & zoom state
+  let zoomLevel = 1;
+  let panX = 0;
+  let panY = 0;
+  let spacePressed = false;
+  let stagePanning = false;
+  let panStart = { x: 0, y: 0, ox: 0, oy: 0 };
+  const activePointers = new Map();
+  let pinchState = null;
+
+  // Active interaction state
   let peekingOriginal = false;
   let drawing = false;
+  let drawingDoc = null;
   let pointerStart = null;
   let currentOp = null;
 
@@ -103,8 +113,6 @@
   let draggingPatch = false;
   let dragOffset = { x: 0, y: 0 };
 
-  let detectedTextRegions = [];
-  let textRegionsDirty = true;
   let pendingTextRect = null;
   let pendingCropRect = null;
   let exportTargetMode = 'full';
@@ -128,17 +136,12 @@
     'application/pdf': 'PDF'
   };
 
-  function setStatus(msg) {
-    statusText.textContent = msg;
+  function getActiveDoc() {
+    return docs.find(d => d.id === activeDocId) || null;
   }
 
-  function updateMeta() {
-    if (!sourceCanvas) {
-      metaText.textContent = 'Çevrimdışı • EXIF Temiz';
-      return;
-    }
-    const fmt = MIME_LABEL[normalizeExportMime(originalMime)] || 'PNG';
-    metaText.textContent = `${canvas.width}×${canvas.height} • ${fmt} • EXIF Temiz`;
+  function setStatus(msg) {
+    statusText.textContent = msg;
   }
 
   function normalizeExportMime(mime) {
@@ -161,43 +164,173 @@
     return '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif';
   }
 
-  function applyZoom() {
-    if (!sourceCanvas) return;
-    if (zoomLevel === 1) {
-      canvas.style.maxWidth = '100%';
-      canvas.style.maxHeight = '100%';
-      canvas.style.width = 'auto';
-      canvas.style.height = 'auto';
-      zoomResetBtn.textContent = '100%';
-    } else {
-      const rect = dropArea.getBoundingClientRect();
-      const fitScale = Math.min((rect.width - 24) / canvas.width, (rect.height - 24) / canvas.height, 1);
-      const w = Math.max(80, Math.round(canvas.width * fitScale * zoomLevel));
-      const h = Math.max(80, Math.round(canvas.height * fitScale * zoomLevel));
-      canvas.style.maxWidth = 'none';
-      canvas.style.maxHeight = 'none';
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-      zoomResetBtn.textContent = `${Math.round(zoomLevel * 100)}%`;
+  function updateMeta() {
+    const doc = getActiveDoc();
+    if (!doc) {
+      metaText.textContent = 'Çevrimdışı • EXIF Temiz';
+      return;
+    }
+    const fmt = MIME_LABEL[normalizeExportMime(doc.mime)] || 'PNG';
+    const multi = docs.length > 1 ? `${docs.length} görsel • ` : '';
+    metaText.textContent = `${multi}${doc.canvas.width}×${doc.canvas.height} • ${fmt} • EXIF Temiz`;
+  }
+
+  function updateStageTransform() {
+    canvasStage.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
+    zoomResetBtn.textContent = `${Math.round(zoomLevel * 100)}%`;
+  }
+
+  function resetViewport() {
+    zoomLevel = 1;
+    panX = 0;
+    panY = 0;
+    updateStageTransform();
+  }
+
+  function layoutDocCards() {
+    const rect = dropArea.getBoundingClientRect();
+    const maxH = Math.max(180, rect.height - 76);
+    const maxW = docs.length > 1
+      ? Math.max(200, Math.floor((rect.width - 64) / Math.min(docs.length, 2.2)))
+      : Math.max(220, rect.width - 56);
+
+    for (const d of docs) {
+      const scale = Math.min(maxW / d.canvas.width, maxH / d.canvas.height, 1);
+      d.canvas.style.width = `${Math.max(80, Math.round(d.canvas.width * scale))}px`;
+      d.canvas.style.height = `${Math.max(80, Math.round(d.canvas.height * scale))}px`;
+      d.cardEl.classList.toggle('active', d.id === activeDocId);
+      d.headEl.style.display = docs.length > 1 ? 'flex' : 'none';
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    if (docs.length) layoutDocCards();
+  });
+
+  function syncToolbarAvailability() {
+    const hasDocs = docs.length > 0;
+    emptyState.style.display = hasDocs ? 'none' : 'block';
+    viewport.classList.toggle('has-docs', hasDocs);
+    downloadBtn.disabled = !hasDocs;
+    shareBtn.disabled = !hasDocs;
+    autoScanBtn.disabled = !hasDocs;
+    closeBtn.disabled = !hasDocs;
+
+    const active = getActiveDoc();
+    if (active) {
+      const sameOpt = exportFormatSelect.querySelector('option[value="same"]');
+      if (sameOpt) sameOpt.textContent = `Aynı Format (${MIME_LABEL[active.mime] || 'PNG'})`;
+    }
+    updateMeta();
+  }
+
+  function setActiveDoc(id) {
+    if (activeDocId === id) return;
+    commitMovePatch();
+    closeTextBar();
+    closeCropBar();
+    activeDocId = id;
+    layoutDocCards();
+    syncToolbarAvailability();
+    const doc = getActiveDoc();
+    if (doc) {
+      renderDoc(doc);
+      if (tool === 'text') scanTextRegions(false);
     }
   }
 
   zoomInBtn.addEventListener('click', () => {
-    if (!sourceCanvas) return;
-    zoomLevel = Math.min(4, +(zoomLevel + 0.25).toFixed(2));
-    applyZoom();
+    if (!docs.length) return;
+    zoomLevel = Math.min(6, +(zoomLevel * 1.25).toFixed(2));
+    updateStageTransform();
   });
 
   zoomOutBtn.addEventListener('click', () => {
-    if (!sourceCanvas) return;
-    zoomLevel = Math.max(0.5, +(zoomLevel - 0.25).toFixed(2));
-    applyZoom();
+    if (!docs.length) return;
+    zoomLevel = Math.max(0.25, +(zoomLevel / 1.25).toFixed(2));
+    updateStageTransform();
   });
 
-  zoomResetBtn.addEventListener('click', () => {
-    zoomLevel = 1;
-    applyZoom();
+  zoomResetBtn.addEventListener('click', resetViewport);
+
+  // Wheel zoom on desktop
+  dropArea.addEventListener('wheel', e => {
+    if (!docs.length) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    zoomLevel = Math.max(0.25, Math.min(6, +(zoomLevel * factor).toFixed(3)));
+    updateStageTransform();
+  }, { passive: false });
+
+  // Stage Pan & 2-Finger Pinch-to-Zoom / Pan (works everywhere on dropArea!)
+  function isPanActive(ev) {
+    return tool === 'pan' || spacePressed || (ev && ev.button === 1);
+  }
+
+  dropArea.addEventListener('pointerdown', ev => {
+    if (!docs.length) return;
+    activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+    // 2-finger pinch & pan on touchscreens!
+    if (activePointers.size === 2) {
+      // Cancel any accidental single-finger drawing stroke
+      drawing = false;
+      currentOp = null;
+      if (drawingDoc) renderDoc(drawingDoc);
+      drawingDoc = null;
+      stagePanning = false;
+
+      const pts = Array.from(activePointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      pinchState = { dist, midX, midY, startZoom: zoomLevel, startPanX: panX, startPanY: panY };
+      return;
+    }
+
+    if (activePointers.size === 1 && isPanActive(ev)) {
+      stagePanning = true;
+      dropArea.classList.add('panning');
+      panStart = { x: ev.clientX, y: ev.clientY, ox: panX, oy: panY };
+      try { dropArea.setPointerCapture(ev.pointerId); } catch (_) {}
+    }
   });
+
+  dropArea.addEventListener('pointermove', ev => {
+    if (!activePointers.has(ev.pointerId)) return;
+    activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+
+    if (activePointers.size === 2 && pinchState) {
+      const pts = Array.from(activePointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+
+      zoomLevel = Math.max(0.25, Math.min(6, +(pinchState.startZoom * (dist / pinchState.dist)).toFixed(3)));
+      panX = Math.round(pinchState.startPanX + (midX - pinchState.midX));
+      panY = Math.round(pinchState.startPanY + (midY - pinchState.midY));
+      updateStageTransform();
+      return;
+    }
+
+    if (stagePanning && activePointers.size === 1) {
+      panX = Math.round(panStart.ox + (ev.clientX - panStart.x));
+      panY = Math.round(panStart.oy + (ev.clientY - panStart.y));
+      updateStageTransform();
+    }
+  });
+
+  function endStagePointer(ev) {
+    activePointers.delete(ev.pointerId);
+    if (activePointers.size < 2) pinchState = null;
+    if (activePointers.size === 0) {
+      stagePanning = false;
+      dropArea.classList.remove('panning');
+    }
+  }
+
+  dropArea.addEventListener('pointerup', endStagePointer);
+  dropArea.addEventListener('pointercancel', endStagePointer);
 
   strokeSizeInput.addEventListener('input', () => {
     strokeSize = parseInt(strokeSizeInput.value, 10) || 28;
@@ -216,7 +349,6 @@
     drawBar.style.display = showDraw ? 'flex' : 'none';
     drawColors.style.display = (tool === 'arrow' || tool === 'highlight') ? 'inline-flex' : 'none';
     if (tool === 'highlight' && drawColor === '#ef4444') {
-      // Default highlighter to yellow when switching cleanly
       const yellow = drawColors.querySelector('[data-color="#facc15"]');
       if (yellow) yellow.click();
     }
@@ -228,20 +360,23 @@
     closeCropBar();
     tool = next;
     document.querySelectorAll('.tool').forEach(b => b.classList.toggle('active', b.dataset.tool === next));
+    dropArea.classList.toggle('pan-mode', next === 'pan');
     updateDrawBar();
 
-    if (next === 'brush') setStatus('Hızlı Fırça: Gizlemek istediğiniz yerin üstünden geçin');
+    if (next === 'pan') setStatus('Gezin: Boyama yapmadan sahneyi sürükleyip gezebilirsiniz (2 parmakla yakınlaştırın)');
+    else if (next === 'brush') setStatus('Hızlı Fırça: Gizlemek istediğiniz yerin üstünden geçin');
+    else if (next === 'erase') setStatus('Nesne Kaldır: Temizlemek istediğiniz logo veya küçük nesneyi çember içine alın');
     else if (next === 'arrow') setStatus('Ok: Başlangıçtan hedefe doğru sürükleyin');
     else if (next === 'highlight') setStatus('Fosforlu Vurgu: Önemli satırların üstünden geçin');
     else if (next === 'move') setStatus('Kes & Taşı: Taşımak istediğiniz alanı seçin');
     else if (next === 'crop') setStatus('Parça Kaydet: Ayrı kaydetmek veya kırpmak istediğiniz alanı çizin');
     else if (next === 'text') {
-      if (sourceCanvas) scanTextRegions(false);
+      if (getActiveDoc()) scanTextRegions(false);
       else setStatus('Metin Düzenle: Önce bir görsel açın');
     } else {
       setStatus('Hazır');
     }
-    render();
+    renderAll();
   }
 
   document.querySelectorAll('.tool').forEach(btn => {
@@ -251,35 +386,35 @@
   boldToggleBtn.addEventListener('click', () => {
     textBold = !textBold;
     boldToggleBtn.classList.toggle('active', textBold);
-    render();
+    renderActive();
   });
 
   italicToggleBtn.addEventListener('click', () => {
     textItalic = !textItalic;
     italicToggleBtn.classList.toggle('active', textItalic);
-    render();
+    renderActive();
   });
 
   [textInput, fontFamilySelect, textAlignSelect, fontSizeInput, textColorInput].forEach(el => {
-    el.addEventListener('input', () => render());
-    el.addEventListener('change', () => render());
+    el.addEventListener('input', () => renderActive());
+    el.addEventListener('change', () => renderActive());
   });
 
   rescanTextBtn.addEventListener('click', () => {
-    if (!sourceCanvas) return;
+    if (!getActiveDoc()) return;
     closeTextBar();
     scanTextRegions(true);
   });
 
   styleSelect.addEventListener('change', () => {
     warnBar.style.display = (styleSelect.value === 'mosaic' || styleSelect.value === 'blur') ? 'block' : 'none';
-    render();
+    renderAll();
   });
 
   invertBtn.addEventListener('click', () => {
     invertMode = !invertMode;
     invertBtn.classList.toggle('active', invertMode);
-    render();
+    renderAll();
   });
 
   amountsBtn.addEventListener('click', () => {
@@ -288,13 +423,14 @@
   });
 
   function commitMovePatch() {
-    if (activeMovePatch) {
-      ops.push(activeMovePatch);
-      redoStack = [];
+    const doc = getActiveDoc();
+    if (activeMovePatch && doc) {
+      doc.ops.push(activeMovePatch);
+      doc.redoStack = [];
       activeMovePatch = null;
       draggingPatch = false;
-      textRegionsDirty = true;
-      render();
+      doc.textRegionsDirty = true;
+      renderDoc(doc);
     }
   }
 
@@ -309,30 +445,32 @@
     cropBar.style.display = 'none';
   }
 
-  function closeImage() {
-    sourceCanvas = null;
-    ops = [];
-    redoStack = [];
-    activeMovePatch = null;
-    detectedTextRegions = [];
-    textRegionsDirty = true;
-    zoomLevel = 1;
-    closeTextBar();
-    closeCropBar();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    canvas.width = 0;
-    canvas.height = 0;
-    canvas.style.display = 'none';
-    emptyState.style.display = 'block';
-    downloadBtn.disabled = true;
-    shareBtn.disabled = true;
-    autoScanBtn.disabled = true;
-    closeBtn.disabled = true;
-    updateMeta();
-    setStatus('Hazır — Boş sayfa');
+  function removeDoc(id) {
+    const idx = docs.findIndex(d => d.id === id);
+    if (idx === -1) return;
+    const [removed] = docs.splice(idx, 1);
+    removed.cardEl.remove();
+
+    if (activeDocId === id) {
+      activeMovePatch = null;
+      closeTextBar();
+      closeCropBar();
+      activeDocId = docs.length ? docs[Math.min(idx, docs.length - 1)].id : null;
+    }
+
+    if (docs.length === 0) {
+      resetViewport();
+      setStatus('Hazır — Boş sayfa');
+    } else {
+      layoutDocCards();
+      renderAll();
+    }
+    syncToolbarAvailability();
   }
 
-  closeBtn.addEventListener('click', closeImage);
+  closeBtn.addEventListener('click', () => {
+    if (activeDocId != null) removeDoc(activeDocId);
+  });
 
   function cloneCanvas(c) {
     const copy = document.createElement('canvas');
@@ -343,64 +481,68 @@
   }
 
   function undo() {
+    const doc = getActiveDoc();
+    if (!doc) return;
     if (activeMovePatch) {
       activeMovePatch = null;
       draggingPatch = false;
-    } else if (ops.length > 0) {
-      const last = ops.pop();
+    } else if (doc.ops.length > 0) {
+      const last = doc.ops.pop();
       if (last.kind === 'cropSnapshot') {
-        redoStack.push({ kind: 'cropSnapshot', prevCanvas: cloneCanvas(sourceCanvas), prevOps: ops.slice() });
-        sourceCanvas = last.prevCanvas;
-        canvas.width = sourceCanvas.width;
-        canvas.height = sourceCanvas.height;
-        ops = last.prevOps;
-        applyZoom();
+        doc.redoStack.push({ kind: 'cropSnapshot', prevCanvas: cloneCanvas(doc.sourceCanvas), prevOps: doc.ops.slice() });
+        doc.sourceCanvas = last.prevCanvas;
+        doc.canvas.width = doc.sourceCanvas.width;
+        doc.canvas.height = doc.sourceCanvas.height;
+        doc.ops = last.prevOps;
+        layoutDocCards();
         updateMeta();
       } else {
-        redoStack.push(last);
+        doc.redoStack.push(last);
       }
-      textRegionsDirty = true;
+      doc.textRegionsDirty = true;
     }
-    render();
+    renderDoc(doc);
   }
 
   function redo() {
-    if (redoStack.length > 0) {
-      const item = redoStack.pop();
-      if (item.kind === 'cropSnapshot') {
-        const snap = { kind: 'cropSnapshot', prevCanvas: cloneCanvas(sourceCanvas), prevOps: ops.slice() };
-        sourceCanvas = item.prevCanvas;
-        canvas.width = sourceCanvas.width;
-        canvas.height = sourceCanvas.height;
-        ops = [snap];
-        applyZoom();
-        updateMeta();
-      } else {
-        ops.push(item);
-      }
-      textRegionsDirty = true;
-      render();
+    const doc = getActiveDoc();
+    if (!doc || !doc.redoStack.length) return;
+    const item = doc.redoStack.pop();
+    if (item.kind === 'cropSnapshot') {
+      const snap = { kind: 'cropSnapshot', prevCanvas: cloneCanvas(doc.sourceCanvas), prevOps: doc.ops.slice() };
+      doc.sourceCanvas = item.prevCanvas;
+      doc.canvas.width = doc.sourceCanvas.width;
+      doc.canvas.height = doc.sourceCanvas.height;
+      doc.ops = [snap];
+      layoutDocCards();
+      updateMeta();
+    } else {
+      doc.ops.push(item);
     }
+    doc.textRegionsDirty = true;
+    renderDoc(doc);
   }
 
   document.getElementById('undoBtn').addEventListener('click', undo);
   document.getElementById('redoBtn').addEventListener('click', redo);
 
   const compareBtn = document.getElementById('compareBtn');
-  compareBtn.addEventListener('pointerdown', () => { peekingOriginal = true; compareBtn.classList.add('active'); render(); });
-  const stopPeek = () => { if (!peekingOriginal) return; peekingOriginal = false; compareBtn.classList.remove('active'); render(); };
+  compareBtn.addEventListener('pointerdown', () => { peekingOriginal = true; compareBtn.classList.add('active'); renderAll(); });
+  const stopPeek = () => { if (!peekingOriginal) return; peekingOriginal = false; compareBtn.classList.remove('active'); renderAll(); };
   compareBtn.addEventListener('pointerup', stopPeek);
   compareBtn.addEventListener('pointerleave', stopPeek);
   compareBtn.addEventListener('pointercancel', stopPeek);
 
   document.getElementById('clearBtn').addEventListener('click', () => {
+    const doc = getActiveDoc();
+    if (!doc) return;
     activeMovePatch = null;
-    ops = [];
-    redoStack = [];
+    doc.ops = [];
+    doc.redoStack = [];
+    doc.textRegionsDirty = true;
     closeTextBar();
     closeCropBar();
-    textRegionsDirty = true;
-    render();
+    renderDoc(doc);
   });
 
   window.addEventListener('keydown', e => {
@@ -412,8 +554,13 @@
         closeTextBar();
         closeExportModal();
         closeBatchModal();
-        render();
+        renderActive();
       }
+      return;
+    }
+    if (e.code === 'Space' && !spacePressed) {
+      spacePressed = true;
+      dropArea.classList.add('pan-mode');
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -424,7 +571,9 @@
       redo();
     } else if (!e.ctrlKey && !e.metaKey) {
       const k = e.key.toLowerCase();
+      if (k === 'v') setTool('pan');
       if (k === 'b') setTool('brush');
+      if (k === 'e') setTool('erase');
       if (k === 'l') setTool('lasso');
       if (k === 'c') setTool('ellipse');
       if (k === 'r') setTool('rect');
@@ -433,7 +582,14 @@
       if (k === 'm') setTool('move');
       if (k === 't') setTool('text');
       if (k === 'x') setTool('crop');
-      if (k === 'i') { invertMode = !invertMode; invertBtn.classList.toggle('active', invertMode); render(); }
+      if (k === 'i') { invertMode = !invertMode; invertBtn.classList.toggle('active', invertMode); renderAll(); }
+    }
+  });
+
+  window.addEventListener('keyup', e => {
+    if (e.code === 'Space') {
+      spacePressed = false;
+      if (tool !== 'pan') dropArea.classList.remove('pan-mode');
     }
   });
 
@@ -489,11 +645,248 @@
     return off;
   }
 
+  function attachCanvasPointerHandlers(doc) {
+    const c = doc.canvas;
+
+    function getPos(ev) {
+      const rect = c.getBoundingClientRect();
+      return {
+        x: (ev.clientX - rect.left) * (c.width / rect.width),
+        y: (ev.clientY - rect.top) * (c.height / rect.height)
+      };
+    }
+
+    c.addEventListener('pointerdown', ev => {
+      // Allow 2-finger pinch or pan mode to bubble cleanly to dropArea
+      if (isPanActive(ev) || activePointers.size >= 1) return;
+
+      if (activeDocId !== doc.id) {
+        setActiveDoc(doc.id);
+      }
+
+      try { c.setPointerCapture(ev.pointerId); } catch (_) {}
+      const p = getPos(ev);
+      pointerStart = p;
+
+      if (tool === 'move' && activeMovePatch) {
+        const m = activeMovePatch;
+        if (p.x >= m.dx && p.x <= m.dx + m.w && p.y >= m.dy && p.y <= m.dy + m.h) {
+          draggingPatch = true;
+          dragOffset = { x: p.x - m.dx, y: p.y - m.dy };
+          return;
+        } else {
+          commitMovePatch();
+        }
+      }
+
+      drawing = true;
+      drawingDoc = doc;
+      const scale = Math.max(1, Math.min(c.width, c.height) / 900);
+      const sSize = Math.round(strokeSize * scale);
+
+      if (tool === 'brush') currentOp = { kind: 'redact', type: 'brush', size: sSize, points: [p] };
+      else if (tool === 'erase') currentOp = { kind: 'eraseSelect', points: [p] };
+      else if (tool === 'lasso') currentOp = { kind: 'redact', type: 'lasso', points: [p] };
+      else if (tool === 'ellipse') currentOp = { kind: 'redact', type: 'ellipse', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      else if (tool === 'rect') currentOp = { kind: 'redact', type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      else if (tool === 'arrow') currentOp = { kind: 'annotate', type: 'arrow', color: drawColor, size: Math.max(4, Math.round(sSize * 0.25)), x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      else if (tool === 'highlight') currentOp = { kind: 'annotate', type: 'highlight', color: drawColor, size: sSize, points: [p] };
+      else if (tool === 'move' || tool === 'text' || tool === 'crop') {
+        currentOp = { kind: 'select', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      }
+      renderDoc(doc);
+    });
+
+    c.addEventListener('pointermove', ev => {
+      if (pinchState || stagePanning) return;
+      const p = getPos(ev);
+
+      if (draggingPatch && activeMovePatch && activeDocId === doc.id) {
+        activeMovePatch.dx = Math.round(p.x - dragOffset.x);
+        activeMovePatch.dy = Math.round(p.y - dragOffset.y);
+        renderDoc(doc);
+        return;
+      }
+
+      if (!drawing || drawingDoc !== doc || !currentOp) return;
+      if (currentOp.points) currentOp.points.push(p);
+      else { currentOp.x1 = p.x; currentOp.y1 = p.y; }
+      renderDoc(doc);
+    });
+
+    function finishDocPointer() {
+      if (draggingPatch && activeDocId === doc.id) {
+        draggingPatch = false;
+        setStatus('Parça taşındı — sabitlemek için dışına dokunun');
+        return;
+      }
+      if (!drawing || drawingDoc !== doc || !currentOp) return;
+      drawing = false;
+      drawingDoc = null;
+
+      if (currentOp.kind === 'eraseSelect') {
+        const pts = currentOp.points;
+        currentOp = null;
+        if (pts.length >= 4) {
+          setStatus('Nesne / logo temizleniyor...');
+          const clean = renderCleanCanvasForDoc(doc);
+          const patch = inpaintPolygonRegion(clean, pts);
+          if (patch) {
+            doc.ops.push({ kind: 'inpaint', x: patch.x, y: patch.y, w: patch.w, h: patch.h, patchCanvas: patch.patchCanvas });
+            doc.redoStack = [];
+            doc.textRegionsDirty = true;
+            setStatus('Logo / nesne temizlendi');
+          }
+        }
+        renderDoc(doc);
+        return;
+      }
+
+      if (currentOp.kind === 'redact' || currentOp.kind === 'annotate') {
+        if (currentOp.type === 'arrow') {
+          const dist = Math.hypot(currentOp.x1 - currentOp.x0, currentOp.y1 - currentOp.y0);
+          if (dist < 8) { currentOp = null; renderDoc(doc); return; }
+        }
+        doc.ops.push(currentOp);
+        doc.redoStack = [];
+        currentOp = null;
+        doc.textRegionsDirty = true;
+        renderDoc(doc);
+      } else if (currentOp.kind === 'select') {
+        const x = Math.round(Math.min(currentOp.x0, currentOp.x1));
+        const y = Math.round(Math.min(currentOp.y0, currentOp.y1));
+        const w = Math.round(Math.abs(currentOp.x1 - currentOp.x0));
+        const h = Math.round(Math.abs(currentOp.y1 - currentOp.y0));
+        const tapPoint = pointerStart || { x, y };
+        currentOp = null;
+
+        if (tool === 'text' && w < 10 && h < 10) {
+          const hit = findHitTextRegion(doc, tapPoint);
+          if (hit) {
+            openTextEditorForBox(doc, hit.x, hit.y, hit.width, hit.height, hit.text);
+            return;
+          }
+          renderDoc(doc);
+          return;
+        }
+
+        if (w < 6 || h < 6) { renderDoc(doc); return; }
+
+        if (tool === 'move') {
+          const clean = renderCleanCanvasForDoc(doc);
+          const patchCanvas = document.createElement('canvas');
+          patchCanvas.width = w;
+          patchCanvas.height = h;
+          patchCanvas.getContext('2d').drawImage(clean, x, y, w, h, 0, 0, w, h);
+          const bg = sampleTopBottomBg(clean, x, y, w, h);
+          activeMovePatch = {
+            kind: 'move',
+            sx: x, sy: y, w, h,
+            dx: x, dy: y,
+            bgTop: `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
+            bgBot: `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`,
+            patchCanvas
+          };
+          setStatus('Parça kesildi! Üzerinden tutup istediğiniz yere sürükleyin');
+          renderDoc(doc);
+        } else if (tool === 'text') {
+          openTextEditorForBox(doc, x, y, w, h, '');
+        } else if (tool === 'crop') {
+          const cx = Math.max(0, x);
+          const cy = Math.max(0, y);
+          const cw = Math.min(doc.canvas.width - cx, w);
+          const ch = Math.min(doc.canvas.height - cy, h);
+          if (cw < 6 || ch < 6) { renderDoc(doc); return; }
+          pendingCropRect = { x: cx, y: cy, w: cw, h: ch };
+          cropInfo.textContent = `${cw} × ${ch} px`;
+          cropBar.style.display = 'flex';
+          setStatus(`Alan seçildi (${cw}×${ch}) — ayrı kaydedin, paylaşın veya kırpın`);
+          renderDoc(doc);
+        }
+      }
+    }
+
+    c.addEventListener('pointerup', finishDocPointer);
+    c.addEventListener('pointercancel', finishDocPointer);
+  }
+
+  async function addImageFromBlob(blob, label) {
+    setStatus('Görsel yükleniyor...');
+    try {
+      const mime = normalizeExportMime(blob.type);
+      const rawName = (label || 'veilshot').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
+      const baseName = rawName || 'veilshot';
+      const off = await decodeBlobToCanvas(blob, 0);
+
+      const id = nextDocId++;
+      const cardEl = document.createElement('div');
+      cardEl.className = 'doc-card';
+
+      const headEl = document.createElement('div');
+      headEl.className = 'doc-card-head';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'doc-card-title';
+      titleSpan.textContent = label || `Görsel ${id}`;
+      const closeCardBtn = document.createElement('button');
+      closeCardBtn.className = 'doc-card-close';
+      closeCardBtn.textContent = '✕';
+      closeCardBtn.title = 'Bu görseli kapat';
+      closeCardBtn.addEventListener('click', e => { e.stopPropagation(); removeDoc(id); });
+      headEl.appendChild(titleSpan);
+      headEl.appendChild(closeCardBtn);
+
+      const c = document.createElement('canvas');
+      c.width = off.width;
+      c.height = off.height;
+
+      cardEl.appendChild(headEl);
+      cardEl.appendChild(c);
+      canvasStage.appendChild(cardEl);
+
+      const doc = {
+        id,
+        label: label || `Görsel ${id}`,
+        baseName,
+        mime,
+        sourceCanvas: off,
+        canvas: c,
+        ctx: c.getContext('2d', { willReadFrequently: true }),
+        cardEl,
+        headEl,
+        ops: [],
+        redoStack: [],
+        detectedTextRegions: [],
+        textRegionsDirty: true
+      };
+
+      cardEl.addEventListener('pointerdown', () => {
+        if (activeDocId !== doc.id) setActiveDoc(doc.id);
+      });
+
+      attachCanvasPointerHandlers(doc);
+      docs.push(doc);
+      activeDocId = doc.id;
+
+      if (docs.length === 1) resetViewport();
+      layoutDocCards();
+      syncToolbarAvailability();
+      renderAll();
+
+      setStatus(docs.length > 1
+        ? `${docs.length} görsel yan yana açık — hangisine dokunursanız onunla çalışabilirsiniz`
+        : `${doc.label} yüklendi (${off.width}×${off.height})`);
+
+      if (tool === 'text') scanTextRegions(true);
+    } catch (err) {
+      setStatus(`Yükleme hatası: ${err.message || err}`);
+    }
+  }
+
   async function loadImageFromDataUrl(dataUrl, label) {
     try {
       const res = await fetch(dataUrl);
       const blob = await res.blob();
-      await loadImageFromBlob(blob, label);
+      await addImageFromBlob(blob, label);
     } catch (err) {
       setStatus(`Paylaşılan görsel açılamadı: ${err.message || err}`);
     }
@@ -508,51 +901,11 @@
     loadImageFromDataUrl(shared, 'Paylaşılan ekran görüntüsü');
   }
 
-  async function loadImageFromBlob(blob, label) {
-    setStatus('Görsel yükleniyor...');
-    try {
-      originalMime = normalizeExportMime(blob.type);
-      const rawName = (label || 'veilshot').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_');
-      originalBaseName = rawName || 'veilshot';
-
-      const off = await decodeBlobToCanvas(blob, 0);
-      sourceCanvas = off;
-      canvas.width = off.width;
-      canvas.height = off.height;
-      ops = [];
-      redoStack = [];
-      activeMovePatch = null;
-      detectedTextRegions = [];
-      textRegionsDirty = true;
-      zoomLevel = 1;
-      closeTextBar();
-      closeCropBar();
-
-      emptyState.style.display = 'none';
-      canvas.style.display = 'block';
-      downloadBtn.disabled = false;
-      shareBtn.disabled = false;
-      autoScanBtn.disabled = false;
-      closeBtn.disabled = false;
-
-      const sameOpt = exportFormatSelect.querySelector('option[value="same"]');
-      if (sameOpt) sameOpt.textContent = `Aynı Format (${MIME_LABEL[originalMime] || 'PNG'})`;
-
-      applyZoom();
-      updateMeta();
-      render();
-      setStatus(`${label || 'Görsel'} yüklendi (${off.width}×${off.height})`);
-
-      if (tool === 'text') scanTextRegions(true);
-    } catch (err) {
-      setStatus(`Yükleme hatası: ${err.message || err}`);
+  fileInput.addEventListener('change', async e => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    for (const f of files) {
+      await addImageFromBlob(f, f.name);
     }
-  }
-
-  fileInput.addEventListener('change', e => {
-    const file = e.target.files && e.target.files[0];
-    if (!file) return;
-    loadImageFromBlob(file, file.name);
     fileInput.value = '';
   });
 
@@ -562,7 +915,7 @@
     for (const item of items) {
       if (item.type.startsWith('image/')) {
         const blob = item.getAsFile();
-        if (blob) { loadImageFromBlob(blob, 'pano_goruntusu'); return; }
+        if (blob) { addImageFromBlob(blob, 'pano_goruntusu'); return; }
       }
     }
   });
@@ -578,7 +931,7 @@
         const imgType = ci.types.find(t => t.startsWith('image/'));
         if (imgType) {
           const blob = await ci.getType(imgType);
-          await loadImageFromBlob(blob, 'pano_goruntusu');
+          await addImageFromBlob(blob, 'pano_goruntusu');
           return;
         }
       }
@@ -590,23 +943,234 @@
 
   dropArea.addEventListener('dragover', e => { e.preventDefault(); dropArea.classList.add('dragover'); });
   dropArea.addEventListener('dragleave', () => dropArea.classList.remove('dragover'));
-  dropArea.addEventListener('drop', e => {
+  dropArea.addEventListener('drop', async e => {
     e.preventDefault();
     dropArea.classList.remove('dragover');
-    const files = e.dataTransfer && e.dataTransfer.files;
-    if (!files || !files.length) return;
-    if (files.length === 1 && files[0].type.startsWith('image/')) {
-      loadImageFromBlob(files[0], files[0].name);
-    } else if (files.length > 1) {
-      batchFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
-      openBatchModal();
-      renderBatchList();
+    const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+    for (const f of files) {
+      if (f.type.startsWith('image/')) await addImageFromBlob(f, f.name);
     }
   });
 
   // =========================================================================
+  // MULTI-SCALE HARMONIC INPAINTING (CLEAN LOGO / SMALL OBJECT REMOVER)
+  // =========================================================================
+  function inpaintPolygonRegion(cleanCanvas, points) {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const p of points) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+
+    const pad = 18;
+    const rx = Math.max(0, Math.floor(minX) - pad);
+    const ry = Math.max(0, Math.floor(minY) - pad);
+    const rr = Math.min(cleanCanvas.width, Math.ceil(maxX) + pad);
+    const rb = Math.min(cleanCanvas.height, Math.ceil(maxY) + pad);
+    const rw = rr - rx;
+    const rh = rb - ry;
+    if (rw < 8 || rh < 8) return null;
+
+    // 1. Extract ROI pixels
+    const roiCanvas = document.createElement('canvas');
+    roiCanvas.width = rw;
+    roiCanvas.height = rh;
+    const rctx = roiCanvas.getContext('2d', { willReadFrequently: true });
+    rctx.drawImage(cleanCanvas, rx, ry, rw, rh, 0, 0, rw, rh);
+    const imgData = rctx.getImageData(0, 0, rw, rh);
+    const pixels = imgData.data;
+
+    // 2. Rasterize user's polygon into binary mask (with 2px dilation to remove fringe)
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = rw;
+    maskCanvas.height = rh;
+    const mctx = maskCanvas.getContext('2d', { willReadFrequently: true });
+    mctx.fillStyle = '#ffffff';
+    mctx.strokeStyle = '#ffffff';
+    mctx.lineWidth = 5;
+    mctx.lineJoin = 'round';
+    mctx.beginPath();
+    mctx.moveTo(points[0].x - rx, points[0].y - ry);
+    for (let i = 1; i < points.length; i++) mctx.lineTo(points[i].x - rx, points[i].y - ry);
+    mctx.closePath();
+    mctx.fill();
+    mctx.stroke();
+
+    const maskData = mctx.getImageData(0, 0, rw, rh).data;
+    const total = rw * rh;
+    const mask = new Uint8Array(total);
+    for (let i = 0; i < total; i++) {
+      // Keep outer 2px border unmasked as boundary anchor
+      const y = (i / rw) | 0;
+      const x = i - y * rw;
+      if (x >= 2 && x < rw - 2 && y >= 2 && y < rh - 2 && maskData[i * 4] > 128) {
+        mask[i] = 1;
+      }
+    }
+
+    // Separate RGB float buffers
+    const R = new Float32Array(total);
+    const G = new Float32Array(total);
+    const B = new Float32Array(total);
+    let bR = 0, bG = 0, bB = 0, bCount = 0;
+
+    for (let i = 0; i < total; i++) {
+      const p = i * 4;
+      R[i] = pixels[p];
+      G[i] = pixels[p + 1];
+      B[i] = pixels[p + 2];
+      if (!mask[i]) { bR += R[i]; bG += G[i]; bB += B[i]; bCount++; }
+    }
+    if (bCount === 0) return null;
+
+    // Compute natural ring grain variance around the mask for subtle texture matching
+    let varSum = 0, varCount = 0;
+    for (let y = 2; y < rh - 2; y++) {
+      const row = y * rw;
+      for (let x = 2; x < rw - 2; x++) {
+        const i = row + x;
+        if (!mask[i]) {
+          const lap = Math.abs(R[i] - 0.25 * (R[i - 1] + R[i + 1] + R[i - rw] + R[i + rw]));
+          varSum += lap;
+          varCount++;
+        }
+      }
+    }
+    const noiseAmp = Math.min(4.5, (varSum / Math.max(1, varCount)) * 0.65);
+
+    // 3. Coarse-scale diffusion pass (1/4 resolution) for instant global gradient propagation
+    const cw = Math.max(8, rw >> 2);
+    const ch = Math.max(8, rh >> 2);
+    const cR = new Float32Array(cw * ch);
+    const cG = new Float32Array(cw * ch);
+    const cB = new Float32Array(cw * ch);
+    const cM = new Uint8Array(cw * ch);
+    const avgR = bR / bCount, avgG = bG / bCount, avgB = bB / bCount;
+
+    for (let cy = 0; cy < ch; cy++) {
+      const sy = Math.min(rh - 1, Math.round((cy / ch) * rh));
+      for (let cx = 0; cx < cw; cx++) {
+        const sx = Math.min(rw - 1, Math.round((cx / cw) * rw));
+        const si = sy * rw + sx;
+        const ci = cy * cw + cx;
+        cM[ci] = mask[si];
+        if (cM[ci]) { cR[ci] = avgR; cG[ci] = avgG; cB[ci] = avgB; }
+        else { cR[ci] = R[si]; cG[ci] = G[si]; cB[ci] = B[si]; }
+      }
+    }
+
+    for (let iter = 0; iter < 55; iter++) {
+      for (let y = 1; y < ch - 1; y++) {
+        const row = y * cw;
+        for (let x = 1; x < cw - 1; x++) {
+          const i = row + x;
+          if (!cM[i]) continue;
+          cR[i] = 0.25 * (cR[i - 1] + cR[i + 1] + cR[i - cw] + cR[i + cw]);
+          cG[i] = 0.25 * (cG[i - 1] + cG[i + 1] + cG[i - cw] + cG[i + cw]);
+          cB[i] = 0.25 * (cB[i - 1] + cB[i + 1] + cB[i - cw] + cB[i + cw]);
+        }
+      }
+    }
+
+    // Initialize full-res masked pixels from coarse harmonic solution
+    for (let y = 1; y < rh - 1; y++) {
+      const fy = (y / rh) * (ch - 1);
+      const y0 = Math.floor(fy), y1 = Math.min(ch - 1, y0 + 1), ty = fy - y0;
+      const row = y * rw;
+      for (let x = 1; x < rw - 1; x++) {
+        const i = row + x;
+        if (!mask[i]) continue;
+        const fx = (x / rw) * (cw - 1);
+        const x0 = Math.floor(fx), x1 = Math.min(cw - 1, x0 + 1), tx = fx - x0;
+        const i00 = y0 * cw + x0, i10 = y0 * cw + x1, i01 = y1 * cw + x0, i11 = y1 * cw + x1;
+        const w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+        R[i] = cR[i00] * w00 + cR[i10] * w10 + cR[i01] * w01 + cR[i11] * w11;
+        G[i] = cG[i00] * w00 + cG[i10] * w10 + cG[i01] * w01 + cG[i11] * w11;
+        B[i] = cB[i00] * w00 + cB[i10] * w10 + cB[i01] * w01 + cB[i11] * w11;
+      }
+    }
+
+    // 4. Full-resolution Gauss-Seidel harmonic refinement
+    for (let iter = 0; iter < 42; iter++) {
+      for (let y = 1; y < rh - 1; y++) {
+        const row = y * rw;
+        for (let x = 1; x < rw - 1; x++) {
+          const i = row + x;
+          if (!mask[i]) continue;
+          R[i] = 0.25 * (R[i - 1] + R[i + 1] + R[i - rw] + R[i + rw]);
+          G[i] = 0.25 * (G[i - 1] + G[i + 1] + G[i - rw] + G[i + rw]);
+          B[i] = 0.25 * (B[i - 1] + B[i + 1] + B[i - rw] + B[i + rw]);
+        }
+      }
+    }
+
+    // 5. Write back with subtle natural micro-grain so it doesn't look plastic
+    let seed = 1337;
+    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647) - 0.5; };
+    for (let i = 0; i < total; i++) {
+      if (!mask[i]) continue;
+      const p = i * 4;
+      const n = noiseAmp > 0.4 ? rand() * noiseAmp * 2 : 0;
+      pixels[p] = Math.max(0, Math.min(255, Math.round(R[i] + n)));
+      pixels[p + 1] = Math.max(0, Math.min(255, Math.round(G[i] + n)));
+      pixels[p + 2] = Math.max(0, Math.min(255, Math.round(B[i] + n)));
+      pixels[p + 3] = 255;
+    }
+
+    rctx.putImageData(imgData, 0, 0);
+    return { x: rx, y: ry, w: rw, h: rh, patchCanvas: roiCanvas };
+  }
+
+  // =========================================================================
+  // ANDROID OFFLINE ML KIT OCR HELPER (DOWNSCALED JPEG PAYLOAD + DIAGNOSTICS)
+  // =========================================================================
+  function runAndroidMlKitOcr(cleanCanvas) {
+    const bridge = androidBridge();
+    if (!bridge || typeof bridge.recognizeText !== 'function') return null;
+
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(cleanCanvas.width, cleanCanvas.height));
+    let sendCanvas = cleanCanvas;
+    if (scale < 1) {
+      sendCanvas = document.createElement('canvas');
+      sendCanvas.width = Math.max(16, Math.round(cleanCanvas.width * scale));
+      sendCanvas.height = Math.max(16, Math.round(cleanCanvas.height * scale));
+      sendCanvas.getContext('2d').drawImage(cleanCanvas, 0, 0, sendCanvas.width, sendCanvas.height);
+    }
+
+    const b64 = sendCanvas.toDataURL('image/jpeg', 0.88).split(',')[1] || '';
+    const raw = bridge.recognizeText(b64);
+    const parsed = JSON.parse(raw || '{}');
+
+    // Backward compat if old APK returned array directly
+    const lines = Array.isArray(parsed) ? parsed : (parsed.ok ? (parsed.lines || []) : null);
+    if (!lines) {
+      return { ok: false, error: parsed.error || 'ML Kit OCR hatası', lines: [] };
+    }
+
+    const inv = 1 / scale;
+    const scaled = lines.map(l => ({
+      x: Math.round(l.x * inv),
+      y: Math.round(l.y * inv),
+      width: Math.round(l.width * inv),
+      height: Math.round(l.height * inv),
+      text: l.text || '',
+      words: Array.isArray(l.words) ? l.words.map(w => ({
+        x: Math.round(w.x * inv),
+        y: Math.round(w.y * inv),
+        width: Math.round(w.width * inv),
+        height: Math.round(w.height * inv),
+        text: w.text || ''
+      })) : []
+    }));
+
+    return { ok: true, lines: scaled };
+  }
+
+  // =========================================================================
   // SENSITIVE DATA VALIDATORS (Mod-97 IBAN, Luhn Card, TCKN, Email, Phone, API)
-  // Used on Android Offline ML Kit OCR results
   // =========================================================================
   function isValidIban(raw) {
     const clean = raw.replace(/\s+/g, '').toUpperCase();
@@ -616,9 +1180,7 @@
     for (const ch of rearranged) {
       const code = ch.charCodeAt(0);
       const val = code >= 65 && code <= 90 ? String(code - 55) : ch;
-      for (const d of val) {
-        mod = (mod * 10 + (d.charCodeAt(0) - 48)) % 97;
-      }
+      for (const d of val) mod = (mod * 10 + (d.charCodeAt(0) - 48)) % 97;
     }
     return mod === 1;
   }
@@ -626,8 +1188,7 @@
   function isValidLuhn(raw) {
     const digits = raw.replace(/\D/g, '');
     if (digits.length < 13 || digits.length > 19) return false;
-    let sum = 0;
-    let alt = false;
+    let sum = 0, alt = false;
     for (let i = digits.length - 1; i >= 0; i--) {
       let n = digits.charCodeAt(i) - 48;
       if (alt) { n *= 2; if (n > 9) n -= 9; }
@@ -671,15 +1232,13 @@
           if (!check(m[0])) continue;
           const matchStart = m.index;
           const matchEnd = m.index + m[0].length;
-          // Map character span to word boxes if available
           if (Array.isArray(line.words) && line.words.length > 0) {
             let cursor = 0;
             let minX = Infinity, minY = Infinity, maxR = 0, maxB = 0;
             for (const w of line.words) {
               const idx = text.indexOf(w.text, cursor);
               if (idx === -1) continue;
-              const wStart = idx;
-              const wEnd = idx + w.text.length;
+              const wStart = idx, wEnd = idx + w.text.length;
               cursor = wEnd;
               if (wEnd > matchStart && wStart < matchEnd) {
                 minX = Math.min(minX, w.x);
@@ -689,21 +1248,11 @@
               }
             }
             if (minX !== Infinity) {
-              boxes.push({
-                x: Math.max(0, minX - 6),
-                y: Math.max(0, minY - 5),
-                width: maxR - minX + 12,
-                height: maxB - minY + 10
-              });
+              boxes.push({ x: Math.max(0, minX - 6), y: Math.max(0, minY - 5), width: maxR - minX + 12, height: maxB - minY + 10 });
               continue;
             }
           }
-          boxes.push({
-            x: Math.max(0, line.x - 6),
-            y: Math.max(0, line.y - 5),
-            width: line.width + 12,
-            height: line.height + 10
-          });
+          boxes.push({ x: Math.max(0, line.x - 6), y: Math.max(0, line.y - 5), width: line.width + 12, height: line.height + 10 });
         }
       }
     }
@@ -711,59 +1260,60 @@
   }
 
   autoScanBtn.addEventListener('click', async () => {
-    if (!sourceCanvas) return;
+    const doc = getActiveDoc();
+    if (!doc) return;
     setStatus('Çevrimdışı OCR ile hassas veriler taranıyor...');
-    const clean = renderCleanCanvasForAnalysis();
-    const b64 = clean.toDataURL('image/png').split(',')[1] || '';
+    const clean = renderCleanCanvasForDoc(doc);
 
     // 1. Android Offline ML Kit OCR
-    const bridge = androidBridge();
-    if (bridge && typeof bridge.recognizeText === 'function') {
-      try {
-        const rawJson = bridge.recognizeText(b64);
-        const lines = JSON.parse(rawJson || '[]');
-        const found = findSensitiveBoxesInOcrLines(lines, hideAmounts);
+    if (androidBridge()) {
+      const res = runAndroidMlKitOcr(clean);
+      if (res && res.ok) {
+        const found = findSensitiveBoxesInOcrLines(res.lines, hideAmounts);
         found.forEach(b => {
-          ops.push({ kind: 'redact', type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
+          doc.ops.push({ kind: 'redact', type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
         });
-        redoStack = [];
-        textRegionsDirty = true;
-        render();
+        doc.redoStack = [];
+        doc.textRegionsDirty = true;
+        renderDoc(doc);
         setStatus(found.length
           ? `ML Kit OCR: ${found.length} hassas alan otomatik kapatıldı`
-          : `ML Kit OCR: ${lines.length} satır tarandı, hassas veri bulunamadı`);
+          : `ML Kit OCR: ${res.lines.length} satır okundu, hassas veri bulunamadı`);
         return;
-      } catch (_) {}
+      }
+      setStatus(`Android OCR uyarısı: ${(res && res.error) || 'Metin okunamadı'}`);
+      return;
     }
 
     // 2. Desktop Tauri Tesseract OCR
     if (isTauri) {
       try {
+        const b64 = clean.toDataURL('image/png').split(',')[1] || '';
         const found = await window.__TAURI_INTERNALS__.invoke('auto_scan_image', {
           imageBase64: b64,
           profile: 'developer',
           hideAmounts
         });
         found.forEach(b => {
-          ops.push({ kind: 'redact', type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
+          doc.ops.push({ kind: 'redact', type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
         });
-        redoStack = [];
-        textRegionsDirty = true;
-        render();
+        doc.redoStack = [];
+        doc.textRegionsDirty = true;
+        renderDoc(doc);
         setStatus(`OCR tamamlandı: ${found.length} hassas alan kapatıldı`);
       } catch (_) {
-        setStatus('OCR: Bu cihazda Tesseract kurulu değil — manuel araçlarla düzenleyebilirsiniz');
+        setStatus('OCR: Masaüstünde Tesseract kurulu değil — manuel araçlarla düzenleyebilirsiniz');
       }
     }
   });
 
   // =========================================================================
-  // HYBRID OCR (Android ML Kit -> Desktop Tesseract -> Offline Contour Fallback)
+  // HYBRID TEXT REGION DETECTION (ML Kit -> Tesseract -> Local Contour)
   // =========================================================================
-  function renderCleanCanvasForAnalysis() {
+  function renderCleanCanvasForDoc(doc) {
     const clean = document.createElement('canvas');
-    clean.width = canvas.width;
-    clean.height = canvas.height;
+    clean.width = doc.canvas.width;
+    clean.height = doc.canvas.height;
     const prevTool = tool;
     const prevPendingText = pendingTextRect;
     const prevPendingCrop = pendingCropRect;
@@ -775,15 +1325,15 @@
     pendingCropRect = null;
     currentOp = null;
     activeMovePatch = null;
-    render();
-    clean.getContext('2d').drawImage(canvas, 0, 0);
+    renderDoc(doc);
+    clean.getContext('2d').drawImage(doc.canvas, 0, 0);
 
     tool = prevTool;
     pendingTextRect = prevPendingText;
     pendingCropRect = prevPendingCrop;
     currentOp = prevCurrent;
     activeMovePatch = prevActiveMove;
-    render();
+    renderDoc(doc);
     return clean;
   }
 
@@ -935,66 +1485,71 @@
   }
 
   async function scanTextRegions(force) {
-    if (!sourceCanvas) return;
-    if (!force && !textRegionsDirty && detectedTextRegions.length > 0) {
-      setStatus(`Metin Düzenle: ${detectedTextRegions.length} yazı vurgulandı — değiştirmek için üstüne dokunun`);
-      render();
+    const doc = getActiveDoc();
+    if (!doc) return;
+    if (!force && !doc.textRegionsDirty && doc.detectedTextRegions.length > 0) {
+      setStatus(`Metin Düzenle: ${doc.detectedTextRegions.length} yazı vurgulandı — değiştirmek için dokunun`);
+      renderDoc(doc);
       return;
     }
 
     setStatus('Görseldeki yazılar taranıyor...');
-    const clean = renderCleanCanvasForAnalysis();
+    const clean = renderCleanCanvasForDoc(doc);
 
-    // 1. Android Offline ML Kit OCR (real text recognition!)
-    const bridge = androidBridge();
-    if (bridge && typeof bridge.recognizeText === 'function') {
-      try {
-        const b64 = clean.toDataURL('image/png').split(',')[1] || '';
-        const mlRegions = JSON.parse(bridge.recognizeText(b64) || '[]');
-        if (Array.isArray(mlRegions) && mlRegions.length > 0) {
-          detectedTextRegions = mlRegions.map(r => ({
-            x: Math.max(0, r.x - 4),
-            y: Math.max(0, r.y - 3),
-            width: Math.min(canvas.width - Math.max(0, r.x - 4), r.width + 8),
-            height: Math.min(canvas.height - Math.max(0, r.y - 3), r.height + 6),
-            text: r.text || ''
-          }));
-          textRegionsDirty = false;
-          setStatus(`ML Kit OCR: ${detectedTextRegions.length} yazı okundu — üstüne dokunup düzenleyin`);
-          render();
-          return;
-        }
-      } catch (_) {}
+    if (androidBridge()) {
+      const res = runAndroidMlKitOcr(clean);
+      if (res && res.ok && res.lines.length > 0) {
+        doc.detectedTextRegions = res.lines.map(r => ({
+          x: Math.max(0, r.x - 4),
+          y: Math.max(0, r.y - 3),
+          width: Math.min(doc.canvas.width - Math.max(0, r.x - 4), r.width + 8),
+          height: Math.min(doc.canvas.height - Math.max(0, r.y - 3), r.height + 6),
+          text: r.text || ''
+        }));
+        doc.textRegionsDirty = false;
+        setStatus(`ML Kit OCR: ${doc.detectedTextRegions.length} yazı okundu — üstüne dokunup düzenleyin`);
+        renderDoc(doc);
+        return;
+      }
     }
 
-    // 2. Desktop Tauri Tesseract OCR
-    if (isTauri && !bridge) {
+    if (isTauri && !androidBridge()) {
       try {
         const b64 = clean.toDataURL('image/png').split(',')[1] || '';
         const ocrRegions = await window.__TAURI_INTERNALS__.invoke('detect_text_regions', { imageBase64: b64 });
         if (Array.isArray(ocrRegions) && ocrRegions.length > 0) {
-          detectedTextRegions = ocrRegions.map(r => ({
+          doc.detectedTextRegions = ocrRegions.map(r => ({
             x: Math.max(0, r.x - 4),
             y: Math.max(0, r.y - 3),
-            width: Math.min(canvas.width - Math.max(0, r.x - 4), r.width + 8),
-            height: Math.min(canvas.height - Math.max(0, r.y - 3), r.height + 6),
+            width: Math.min(doc.canvas.width - Math.max(0, r.x - 4), r.width + 8),
+            height: Math.min(doc.canvas.height - Math.max(0, r.y - 3), r.height + 6),
             text: r.text || ''
           }));
-          textRegionsDirty = false;
-          setStatus(`OCR: ${detectedTextRegions.length} yazı okundu — üstüne tıklayıp düzenleyin`);
-          render();
+          doc.textRegionsDirty = false;
+          setStatus(`OCR: ${doc.detectedTextRegions.length} yazı okundu — üstüne tıklayıp düzenleyin`);
+          renderDoc(doc);
           return;
         }
       } catch (_) {}
     }
 
-    // 3. Offline local contour fallback
-    detectedTextRegions = detectTextRegionsLocal(clean);
-    textRegionsDirty = false;
-    setStatus(detectedTextRegions.length > 0
-      ? `${detectedTextRegions.length} yazı alanı vurgulandı — üstüne dokunup değiştirin`
+    doc.detectedTextRegions = detectTextRegionsLocal(clean);
+    doc.textRegionsDirty = false;
+    setStatus(doc.detectedTextRegions.length > 0
+      ? `${doc.detectedTextRegions.length} yazı alanı vurgulandı — üstüne dokunup değiştirin`
       : 'Metin Düzenle: Değiştirmek istediğiniz yazının üstünü çizin');
-    render();
+    renderDoc(doc);
+  }
+
+  function findHitTextRegion(doc, p) {
+    let best = null, bestArea = Infinity;
+    for (const r of doc.detectedTextRegions) {
+      if (p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height) {
+        const area = r.width * r.height;
+        if (area < bestArea) { best = r; bestArea = area; }
+      }
+    }
+    return best;
   }
 
   // =========================================================================
@@ -1111,8 +1666,8 @@
     };
   }
 
-  function openTextEditorForBox(x, y, w, h, prefillText) {
-    const clean = renderCleanCanvasForAnalysis();
+  function openTextEditorForBox(doc, x, y, w, h, prefillText) {
+    const clean = renderCleanCanvasForDoc(doc);
     const style = analyzeTextStyle(clean, x, y, w, h);
 
     pendingTextRect = { x, y, w, h, bgTop: style.bgTop, bgBot: style.bgBot };
@@ -1131,162 +1686,13 @@
     if (prefillText) textInput.select();
 
     setStatus(`Otomatik eşleşti: ${style.fontSize}px • ${style.isBold ? 'Kalın' : 'Normal'} • ${style.fgColor}`);
-    render();
+    renderDoc(doc);
   }
-
-  // =========================================================================
-  // POINTER INTERACTION
-  // =========================================================================
-  function getPos(ev) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (ev.clientX - rect.left) * (canvas.width / rect.width),
-      y: (ev.clientY - rect.top) * (canvas.height / rect.height)
-    };
-  }
-
-  function scaledStrokeSize() {
-    const scale = Math.max(1, Math.min(canvas.width, canvas.height) / 900);
-    return Math.round(strokeSize * scale);
-  }
-
-  function findHitTextRegion(p) {
-    let best = null, bestArea = Infinity;
-    for (const r of detectedTextRegions) {
-      if (p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height) {
-        const area = r.width * r.height;
-        if (area < bestArea) { best = r; bestArea = area; }
-      }
-    }
-    return best;
-  }
-
-  canvas.addEventListener('pointerdown', ev => {
-    if (!sourceCanvas) return;
-    canvas.setPointerCapture(ev.pointerId);
-    const p = getPos(ev);
-    pointerStart = p;
-
-    if (tool === 'move' && activeMovePatch) {
-      const m = activeMovePatch;
-      if (p.x >= m.dx && p.x <= m.dx + m.w && p.y >= m.dy && p.y <= m.dy + m.h) {
-        draggingPatch = true;
-        dragOffset = { x: p.x - m.dx, y: p.y - m.dy };
-        return;
-      } else {
-        commitMovePatch();
-      }
-    }
-
-    drawing = true;
-    if (tool === 'brush') currentOp = { kind: 'redact', type: 'brush', size: scaledStrokeSize(), points: [p] };
-    else if (tool === 'lasso') currentOp = { kind: 'redact', type: 'lasso', points: [p] };
-    else if (tool === 'ellipse') currentOp = { kind: 'redact', type: 'ellipse', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-    else if (tool === 'rect') currentOp = { kind: 'redact', type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-    else if (tool === 'arrow') currentOp = { kind: 'annotate', type: 'arrow', color: drawColor, size: Math.max(4, Math.round(scaledStrokeSize() * 0.25)), x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-    else if (tool === 'highlight') currentOp = { kind: 'annotate', type: 'highlight', color: drawColor, size: scaledStrokeSize(), points: [p] };
-    else if (tool === 'move' || tool === 'text' || tool === 'crop') {
-      currentOp = { kind: 'select', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-    }
-    render();
-  });
-
-  canvas.addEventListener('pointermove', ev => {
-    if (!sourceCanvas) return;
-    const p = getPos(ev);
-
-    if (draggingPatch && activeMovePatch) {
-      activeMovePatch.dx = Math.round(p.x - dragOffset.x);
-      activeMovePatch.dy = Math.round(p.y - dragOffset.y);
-      render();
-      return;
-    }
-
-    if (!drawing || !currentOp) return;
-    if (currentOp.points) currentOp.points.push(p);
-    else { currentOp.x1 = p.x; currentOp.y1 = p.y; }
-    render();
-  });
-
-  function finishPointer() {
-    if (draggingPatch) {
-      draggingPatch = false;
-      setStatus('Parça taşındı — sabitlemek için dışına dokunun');
-      return;
-    }
-    if (!drawing || !currentOp) return;
-    drawing = false;
-
-    if (currentOp.kind === 'redact' || currentOp.kind === 'annotate') {
-      if (currentOp.type === 'arrow') {
-        const dist = Math.hypot(currentOp.x1 - currentOp.x0, currentOp.y1 - currentOp.y0);
-        if (dist < 8) { currentOp = null; render(); return; }
-      }
-      ops.push(currentOp);
-      redoStack = [];
-      currentOp = null;
-      textRegionsDirty = true;
-      render();
-    } else if (currentOp.kind === 'select') {
-      const x = Math.round(Math.min(currentOp.x0, currentOp.x1));
-      const y = Math.round(Math.min(currentOp.y0, currentOp.y1));
-      const w = Math.round(Math.abs(currentOp.x1 - currentOp.x0));
-      const h = Math.round(Math.abs(currentOp.y1 - currentOp.y0));
-      const tapPoint = pointerStart || { x, y };
-      currentOp = null;
-
-      if (tool === 'text' && w < 10 && h < 10) {
-        const hit = findHitTextRegion(tapPoint);
-        if (hit) {
-          openTextEditorForBox(hit.x, hit.y, hit.width, hit.height, hit.text);
-          return;
-        }
-        render();
-        return;
-      }
-
-      if (w < 6 || h < 6) { render(); return; }
-
-      if (tool === 'move') {
-        const clean = renderCleanCanvasForAnalysis();
-        const patchCanvas = document.createElement('canvas');
-        patchCanvas.width = w;
-        patchCanvas.height = h;
-        patchCanvas.getContext('2d').drawImage(clean, x, y, w, h, 0, 0, w, h);
-        const bg = sampleTopBottomBg(clean, x, y, w, h);
-        activeMovePatch = {
-          kind: 'move',
-          sx: x, sy: y, w, h,
-          dx: x, dy: y,
-          bgTop: `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
-          bgBot: `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`,
-          patchCanvas
-        };
-        setStatus('Parça kesildi! Üzerinden tutup istediğiniz yere sürükleyin');
-        render();
-      } else if (tool === 'text') {
-        openTextEditorForBox(x, y, w, h, '');
-      } else if (tool === 'crop') {
-        const cx = Math.max(0, x);
-        const cy = Math.max(0, y);
-        const cw = Math.min(canvas.width - cx, w);
-        const ch = Math.min(canvas.height - cy, h);
-        if (cw < 6 || ch < 6) { render(); return; }
-        pendingCropRect = { x: cx, y: cy, w: cw, h: ch };
-        cropInfo.textContent = `${cw} × ${ch} px`;
-        cropBar.style.display = 'flex';
-        setStatus(`Alan seçildi (${cw}×${ch}) — ayrı kaydedin, paylaşın veya kırpın`);
-        render();
-      }
-    }
-  }
-
-  canvas.addEventListener('pointerup', finishPointer);
-  canvas.addEventListener('pointercancel', finishPointer);
 
   applyTextBtn.addEventListener('click', () => {
-    if (!pendingTextRect || !sourceCanvas) return;
-    ops.push({
+    const doc = getActiveDoc();
+    if (!pendingTextRect || !doc) return;
+    doc.ops.push({
       kind: 'text',
       x: pendingTextRect.x,
       y: pendingTextRect.y,
@@ -1302,19 +1708,20 @@
       align: textAlignSelect.value,
       fgColor: textColorInput.value
     });
-    redoStack = [];
-    textRegionsDirty = true;
+    doc.redoStack = [];
+    doc.textRegionsDirty = true;
     closeTextBar();
-    render();
+    renderDoc(doc);
     setStatus('Metin görsele uygulandı');
   });
 
-  cancelTextBtn.addEventListener('click', () => { closeTextBar(); render(); });
-  cancelCropBtn.addEventListener('click', () => { closeCropBar(); render(); });
+  cancelTextBtn.addEventListener('click', () => { closeTextBar(); renderActive(); });
+  cancelCropBtn.addEventListener('click', () => { closeCropBar(); renderActive(); });
 
   function buildCroppedCanvas() {
-    if (!pendingCropRect || !sourceCanvas) return null;
-    const clean = renderCleanCanvasForAnalysis();
+    const doc = getActiveDoc();
+    if (!pendingCropRect || !doc) return null;
+    const clean = renderCleanCanvasForDoc(doc);
     const { x, y, w, h } = pendingCropRect;
     const out = document.createElement('canvas');
     out.width = w;
@@ -1325,29 +1732,31 @@
 
   saveCropBtn.addEventListener('click', () => { if (pendingCropRect) openExportModal('crop'); });
   shareCropBtn.addEventListener('click', async () => {
+    const doc = getActiveDoc();
     const cropped = buildCroppedCanvas();
-    if (cropped) await exportAndDeliver(cropped, originalMime, 0.92, `${originalBaseName}_parca`, 'share');
+    if (cropped && doc) await exportAndDeliver(cropped, doc.mime, 0.92, `${doc.baseName}_parca`, 'share');
   });
 
   applyCropBtn.addEventListener('click', () => {
+    const doc = getActiveDoc();
     const cropped = buildCroppedCanvas();
-    if (!cropped) return;
-    const snap = { kind: 'cropSnapshot', prevCanvas: cloneCanvas(sourceCanvas), prevOps: ops.slice() };
-    sourceCanvas = cropped;
-    canvas.width = cropped.width;
-    canvas.height = cropped.height;
-    ops = [snap];
-    redoStack = [];
-    textRegionsDirty = true;
+    if (!cropped || !doc) return;
+    const snap = { kind: 'cropSnapshot', prevCanvas: cloneCanvas(doc.sourceCanvas), prevOps: doc.ops.slice() };
+    doc.sourceCanvas = cropped;
+    doc.canvas.width = cropped.width;
+    doc.canvas.height = cropped.height;
+    doc.ops = [snap];
+    doc.redoStack = [];
+    doc.textRegionsDirty = true;
     closeCropBar();
-    applyZoom();
+    layoutDocCards();
     updateMeta();
-    render();
+    renderDoc(doc);
     setStatus(`Görsel kırpıldı (${cropped.width}×${cropped.height})`);
   });
 
   // =========================================================================
-  // RENDERING
+  // RENDERING (PER-DOCUMENT)
   // =========================================================================
   function traceShape(c, s) {
     c.beginPath();
@@ -1383,270 +1792,251 @@
     };
   }
 
-  function applyBrushRedact(s, style) {
+  function fillGradientRectOn(c, x, y, w, h, topColor, botColor) {
+    const grad = c.createLinearGradient(x, y, x, y + h);
+    grad.addColorStop(0, topColor);
+    grad.addColorStop(1, botColor);
+    c.fillStyle = grad;
+    c.fillRect(x, y, w, h);
+  }
+
+  function applyBrushRedactOn(doc, s, style) {
+    const c = doc.ctx;
+    const w = doc.canvas.width, h = doc.canvas.height;
     if (!s.points || !s.points.length) return;
     if (style === 'solid' || style === 'smart') {
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = s.size;
+      c.save();
+      c.lineCap = 'round';
+      c.lineJoin = 'round';
+      c.lineWidth = s.size;
       if (style === 'solid') {
-        ctx.strokeStyle = '#09090b';
-        ctx.fillStyle = '#09090b';
+        c.strokeStyle = '#09090b';
+        c.fillStyle = '#09090b';
       } else {
         const b = shapeBounds(s);
-        const bg = sampleTopBottomBg(sourceCanvas, b.x, b.y, b.w, b.h);
+        const bg = sampleTopBottomBg(doc.sourceCanvas, b.x, b.y, b.w, b.h);
         const col = `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`;
-        ctx.strokeStyle = col;
-        ctx.fillStyle = col;
+        c.strokeStyle = col;
+        c.fillStyle = col;
       }
       if (s.points.length === 1) {
-        ctx.beginPath();
-        ctx.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2);
-        ctx.fill();
+        c.beginPath();
+        c.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2);
+        c.fill();
       } else {
-        ctx.beginPath();
-        ctx.moveTo(s.points[0].x, s.points[0].y);
-        for (let i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x, s.points[i].y);
-        ctx.stroke();
+        c.beginPath();
+        c.moveTo(s.points[0].x, s.points[0].y);
+        for (let i = 1; i < s.points.length; i++) c.lineTo(s.points[i].x, s.points[i].y);
+        c.stroke();
       }
-      ctx.restore();
+      c.restore();
       return;
     }
 
-    // Mosaic or Blur brush via offscreen stroke mask
     const maskCanvas = document.createElement('canvas');
-    maskCanvas.width = canvas.width;
-    maskCanvas.height = canvas.height;
+    maskCanvas.width = w; maskCanvas.height = h;
     const mctx = maskCanvas.getContext('2d');
-    mctx.lineCap = 'round';
-    mctx.lineJoin = 'round';
-    mctx.lineWidth = s.size;
-    mctx.strokeStyle = '#ffffff';
-    mctx.fillStyle = '#ffffff';
+    mctx.lineCap = 'round'; mctx.lineJoin = 'round'; mctx.lineWidth = s.size;
+    mctx.strokeStyle = '#ffffff'; mctx.fillStyle = '#ffffff';
     if (s.points.length === 1) {
-      mctx.beginPath();
-      mctx.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2);
-      mctx.fill();
+      mctx.beginPath(); mctx.arc(s.points[0].x, s.points[0].y, s.size / 2, 0, Math.PI * 2); mctx.fill();
     } else {
-      mctx.beginPath();
-      mctx.moveTo(s.points[0].x, s.points[0].y);
+      mctx.beginPath(); mctx.moveTo(s.points[0].x, s.points[0].y);
       for (let i = 1; i < s.points.length; i++) mctx.lineTo(s.points[i].x, s.points[i].y);
       mctx.stroke();
     }
 
     const fxCanvas = document.createElement('canvas');
-    fxCanvas.width = canvas.width;
-    fxCanvas.height = canvas.height;
+    fxCanvas.width = w; fxCanvas.height = h;
     const fctx = fxCanvas.getContext('2d');
     if (style === 'mosaic') {
       const scale = 0.055;
       const tmp = document.createElement('canvas');
-      tmp.width = Math.max(1, Math.floor(canvas.width * scale));
-      tmp.height = Math.max(1, Math.floor(canvas.height * scale));
-      tmp.getContext('2d').drawImage(sourceCanvas, 0, 0, tmp.width, tmp.height);
+      tmp.width = Math.max(1, Math.floor(w * scale));
+      tmp.height = Math.max(1, Math.floor(h * scale));
+      tmp.getContext('2d').drawImage(doc.sourceCanvas, 0, 0, tmp.width, tmp.height);
       fctx.imageSmoothingEnabled = false;
-      fctx.drawImage(tmp, 0, 0, canvas.width, canvas.height);
+      fctx.drawImage(tmp, 0, 0, w, h);
     } else {
-      const blurPx = Math.max(10, Math.round(Math.min(canvas.width, canvas.height) * 0.02));
+      const blurPx = Math.max(10, Math.round(Math.min(w, h) * 0.02));
       fctx.filter = `blur(${blurPx}px)`;
-      fctx.drawImage(sourceCanvas, 0, 0);
+      fctx.drawImage(doc.sourceCanvas, 0, 0);
       fctx.filter = 'none';
     }
     fctx.globalCompositeOperation = 'destination-in';
     fctx.drawImage(maskCanvas, 0, 0);
-    ctx.drawImage(fxCanvas, 0, 0);
+    c.drawImage(fxCanvas, 0, 0);
   }
 
-  function applyRedactFill(s, style) {
-    if (s.type === 'brush') {
-      applyBrushRedact(s, style);
-      return;
-    }
-    ctx.save();
-    traceShape(ctx, s);
-    ctx.clip();
+  function applyRedactFillOn(doc, s, style) {
+    if (s.type === 'brush') { applyBrushRedactOn(doc, s, style); return; }
+    const c = doc.ctx;
+    const w = doc.canvas.width, h = doc.canvas.height;
+    c.save();
+    traceShape(c, s);
+    c.clip();
 
     if (style === 'solid') {
-      ctx.fillStyle = '#09090b';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      c.fillStyle = '#09090b';
+      c.fillRect(0, 0, w, h);
     } else if (style === 'smart') {
       const b = shapeBounds(s);
-      const bg = sampleTopBottomBg(sourceCanvas, b.x, b.y, b.w, b.h);
-      fillGradientRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4,
+      const bg = sampleTopBottomBg(doc.sourceCanvas, b.x, b.y, b.w, b.h);
+      fillGradientRectOn(c, b.x - 2, b.y - 2, b.w + 4, b.h + 4,
         `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
         `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`
       );
     } else if (style === 'mosaic') {
       const scale = 0.055;
       const tmp = document.createElement('canvas');
-      tmp.width = Math.max(1, Math.floor(canvas.width * scale));
-      tmp.height = Math.max(1, Math.floor(canvas.height * scale));
-      tmp.getContext('2d').drawImage(sourceCanvas, 0, 0, tmp.width, tmp.height);
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(tmp, 0, 0, canvas.width, canvas.height);
-      ctx.imageSmoothingEnabled = true;
+      tmp.width = Math.max(1, Math.floor(w * scale));
+      tmp.height = Math.max(1, Math.floor(h * scale));
+      tmp.getContext('2d').drawImage(doc.sourceCanvas, 0, 0, tmp.width, tmp.height);
+      c.imageSmoothingEnabled = false;
+      c.drawImage(tmp, 0, 0, w, h);
+      c.imageSmoothingEnabled = true;
     } else if (style === 'blur') {
-      const blurPx = Math.max(10, Math.round(Math.min(canvas.width, canvas.height) * 0.02));
-      ctx.filter = `blur(${blurPx}px)`;
-      ctx.drawImage(sourceCanvas, 0, 0);
-      ctx.filter = 'none';
+      const blurPx = Math.max(10, Math.round(Math.min(w, h) * 0.02));
+      c.filter = `blur(${blurPx}px)`;
+      c.drawImage(doc.sourceCanvas, 0, 0);
+      c.filter = 'none';
     }
-    ctx.restore();
+    c.restore();
   }
 
-  function drawAnnotateOp(op) {
-    ctx.save();
+  function drawAnnotateOpOn(c, op) {
+    c.save();
     if (op.type === 'arrow') {
-      const dx = op.x1 - op.x0;
-      const dy = op.y1 - op.y0;
+      const dx = op.x1 - op.x0, dy = op.y1 - op.y0;
       const angle = Math.atan2(dy, dx);
       const headLen = Math.max(16, op.size * 3.4);
-
-      ctx.strokeStyle = op.color;
-      ctx.fillStyle = op.color;
-      ctx.lineWidth = op.size;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      // Shaft slightly recessed so arrowhead tip is crisp
-      const endX = op.x1 - Math.cos(angle) * (headLen * 0.55);
-      const endY = op.y1 - Math.sin(angle) * (headLen * 0.55);
-      ctx.beginPath();
-      ctx.moveTo(op.x0, op.y0);
-      ctx.lineTo(endX, endY);
-      ctx.stroke();
-
-      // Solid arrowhead triangle
-      ctx.beginPath();
-      ctx.moveTo(op.x1, op.y1);
-      ctx.lineTo(op.x1 - headLen * Math.cos(angle - Math.PI / 6.5), op.y1 - headLen * Math.sin(angle - Math.PI / 6.5));
-      ctx.lineTo(op.x1 - headLen * Math.cos(angle + Math.PI / 6.5), op.y1 - headLen * Math.sin(angle + Math.PI / 6.5));
-      ctx.closePath();
-      ctx.fill();
+      c.strokeStyle = op.color; c.fillStyle = op.color;
+      c.lineWidth = op.size; c.lineCap = 'round'; c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(op.x0, op.y0);
+      c.lineTo(op.x1 - Math.cos(angle) * (headLen * 0.55), op.y1 - Math.sin(angle) * (headLen * 0.55));
+      c.stroke();
+      c.beginPath();
+      c.moveTo(op.x1, op.y1);
+      c.lineTo(op.x1 - headLen * Math.cos(angle - Math.PI / 6.5), op.y1 - headLen * Math.sin(angle - Math.PI / 6.5));
+      c.lineTo(op.x1 - headLen * Math.cos(angle + Math.PI / 6.5), op.y1 - headLen * Math.sin(angle + Math.PI / 6.5));
+      c.closePath();
+      c.fill();
     } else if (op.type === 'highlight' && op.points && op.points.length) {
-      ctx.globalAlpha = 0.36;
-      ctx.strokeStyle = op.color;
-      ctx.fillStyle = op.color;
-      ctx.lineWidth = op.size;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      c.globalAlpha = 0.36;
+      c.strokeStyle = op.color; c.fillStyle = op.color;
+      c.lineWidth = op.size; c.lineCap = 'round'; c.lineJoin = 'round';
       if (op.points.length === 1) {
-        ctx.beginPath();
-        ctx.arc(op.points[0].x, op.points[0].y, op.size / 2, 0, Math.PI * 2);
-        ctx.fill();
+        c.beginPath(); c.arc(op.points[0].x, op.points[0].y, op.size / 2, 0, Math.PI * 2); c.fill();
       } else {
-        ctx.beginPath();
-        ctx.moveTo(op.points[0].x, op.points[0].y);
-        for (let i = 1; i < op.points.length; i++) ctx.lineTo(op.points[i].x, op.points[i].y);
-        ctx.stroke();
+        c.beginPath(); c.moveTo(op.points[0].x, op.points[0].y);
+        for (let i = 1; i < op.points.length; i++) c.lineTo(op.points[i].x, op.points[i].y);
+        c.stroke();
       }
     }
-    ctx.restore();
+    c.restore();
   }
 
-  function fillGradientRect(x, y, w, h, topColor, botColor) {
-    const grad = ctx.createLinearGradient(x, y, x, y + h);
-    grad.addColorStop(0, topColor);
-    grad.addColorStop(1, botColor);
-    ctx.fillStyle = grad;
-    ctx.fillRect(x, y, w, h);
-  }
-
-  function drawTextOp(op) {
-    fillGradientRect(op.x, op.y, op.w, op.h, op.bgTop, op.bgBot);
-    ctx.save();
-    ctx.fillStyle = op.fgColor;
+  function drawTextOpOn(c, op) {
+    fillGradientRectOn(c, op.x, op.y, op.w, op.h, op.bgTop, op.bgBot);
+    c.save();
+    c.fillStyle = op.fgColor;
     const styleStr = op.italic ? 'italic ' : '';
     const weightStr = op.bold ? '700 ' : '400 ';
-    ctx.font = `${styleStr}${weightStr}${op.fontSize}px ${fontStack(op.fontFamily)}`;
-    ctx.textBaseline = 'middle';
+    c.font = `${styleStr}${weightStr}${op.fontSize}px ${fontStack(op.fontFamily)}`;
+    c.textBaseline = 'middle';
     const align = op.align || 'left';
-    ctx.textAlign = align;
+    c.textAlign = align;
     let tx = op.x + 4;
     if (align === 'center') tx = op.x + op.w / 2;
     else if (align === 'right') tx = op.x + op.w - 4;
-    ctx.fillText(op.text, tx, op.y + op.h / 2);
-    ctx.restore();
+    c.fillText(op.text, tx, op.y + op.h / 2);
+    c.restore();
   }
 
-  function render() {
-    if (!sourceCanvas) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (peekingOriginal) { ctx.drawImage(sourceCanvas, 0, 0); return; }
+  function renderDoc(doc) {
+    if (!doc || !doc.sourceCanvas) return;
+    const c = doc.ctx;
+    const w = doc.canvas.width, h = doc.canvas.height;
+    const isActive = doc.id === activeDocId;
+
+    c.clearRect(0, 0, w, h);
+    if (peekingOriginal) { c.drawImage(doc.sourceCanvas, 0, 0); return; }
     const style = styleSelect.value;
 
-    const redactOps = ops.filter(o => o.kind === 'redact');
-    if (currentOp && currentOp.kind === 'redact') redactOps.push(currentOp);
+    const redactOps = doc.ops.filter(o => o.kind === 'redact');
+    if (isActive && currentOp && currentOp.kind === 'redact') redactOps.push(currentOp);
 
     const shapeRedacts = redactOps.filter(s => s.type !== 'brush');
     if (invertMode && shapeRedacts.length > 0) {
-      ctx.fillStyle = '#09090b';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.save();
-      ctx.beginPath();
+      c.fillStyle = '#09090b';
+      c.fillRect(0, 0, w, h);
+      c.save();
+      c.beginPath();
       shapeRedacts.forEach(s => {
         if (s.type === 'rect') {
-          ctx.rect(Math.min(s.x0, s.x1), Math.min(s.y0, s.y1), Math.abs(s.x1 - s.x0), Math.abs(s.y1 - s.y0));
+          c.rect(Math.min(s.x0, s.x1), Math.min(s.y0, s.y1), Math.abs(s.x1 - s.x0), Math.abs(s.y1 - s.y0));
         } else if (s.type === 'ellipse') {
           const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
           const rx = Math.max(1, Math.abs(s.x1 - s.x0) / 2);
           const ry = Math.max(1, Math.abs(s.y1 - s.y0) / 2);
-          ctx.moveTo(cx + rx, cy);
-          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          c.moveTo(cx + rx, cy);
+          c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         } else if (s.type === 'lasso' && s.points.length > 1) {
-          ctx.moveTo(s.points[0].x, s.points[0].y);
-          for (let i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x, s.points[i].y);
-          ctx.closePath();
+          c.moveTo(s.points[0].x, s.points[0].y);
+          for (let i = 1; i < s.points.length; i++) c.lineTo(s.points[i].x, s.points[i].y);
+          c.closePath();
         }
       });
-      ctx.clip();
-      ctx.drawImage(sourceCanvas, 0, 0);
-      ctx.restore();
-      redactOps.filter(s => s.type === 'brush').forEach(s => applyRedactFill(s, style));
+      c.clip();
+      c.drawImage(doc.sourceCanvas, 0, 0);
+      c.restore();
+      redactOps.filter(s => s.type === 'brush').forEach(s => applyRedactFillOn(doc, s, style));
     } else {
-      ctx.drawImage(sourceCanvas, 0, 0);
-      redactOps.forEach(s => applyRedactFill(s, style));
+      c.drawImage(doc.sourceCanvas, 0, 0);
+      redactOps.forEach(s => applyRedactFillOn(doc, s, style));
     }
 
-    const editOps = ops.filter(o => o.kind === 'move' || o.kind === 'text' || o.kind === 'annotate');
-    if (activeMovePatch) editOps.push(activeMovePatch);
-    if (currentOp && currentOp.kind === 'annotate') editOps.push(currentOp);
+    const editOps = doc.ops.filter(o => o.kind === 'inpaint' || o.kind === 'move' || o.kind === 'text' || o.kind === 'annotate');
+    if (isActive && activeMovePatch) editOps.push(activeMovePatch);
+    if (isActive && currentOp && currentOp.kind === 'annotate') editOps.push(currentOp);
 
     for (const op of editOps) {
-      if (op.kind === 'move') {
-        fillGradientRect(op.sx, op.sy, op.w, op.h, op.bgTop, op.bgBot);
-        ctx.drawImage(op.patchCanvas, op.dx, op.dy);
+      if (op.kind === 'inpaint') {
+        c.drawImage(op.patchCanvas, op.x, op.y);
+      } else if (op.kind === 'move') {
+        fillGradientRectOn(c, op.sx, op.sy, op.w, op.h, op.bgTop, op.bgBot);
+        c.drawImage(op.patchCanvas, op.dx, op.dy);
         if (op === activeMovePatch) {
-          ctx.save();
-          ctx.strokeStyle = '#f4f4f5';
-          ctx.setLineDash([6, 4]);
-          ctx.lineWidth = Math.max(2, canvas.width / 350);
-          ctx.strokeRect(op.dx, op.dy, op.w, op.h);
-          ctx.restore();
+          c.save();
+          c.strokeStyle = '#f4f4f5';
+          c.setLineDash([6, 4]);
+          c.lineWidth = Math.max(2, w / 350);
+          c.strokeRect(op.dx, op.dy, op.w, op.h);
+          c.restore();
         }
       } else if (op.kind === 'text') {
-        drawTextOp(op);
+        drawTextOpOn(c, op);
       } else if (op.kind === 'annotate') {
-        drawAnnotateOp(op);
+        drawAnnotateOpOn(c, op);
       }
     }
 
-    if (tool === 'text' && detectedTextRegions.length > 0) {
-      ctx.save();
-      ctx.lineWidth = Math.max(1.5, canvas.width / 600);
-      for (const r of detectedTextRegions) {
-        ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
-        ctx.strokeStyle = 'rgba(16, 185, 129, 0.85)';
-        ctx.fillRect(r.x, r.y, r.width, r.height);
-        ctx.strokeRect(r.x, r.y, r.width, r.height);
+    if (isActive && tool === 'text' && doc.detectedTextRegions.length > 0) {
+      c.save();
+      c.lineWidth = Math.max(1.5, w / 600);
+      for (const r of doc.detectedTextRegions) {
+        c.fillStyle = 'rgba(16, 185, 129, 0.14)';
+        c.strokeStyle = 'rgba(16, 185, 129, 0.85)';
+        c.fillRect(r.x, r.y, r.width, r.height);
+        c.strokeRect(r.x, r.y, r.width, r.height);
       }
-      ctx.restore();
+      c.restore();
     }
 
-    if (pendingTextRect) {
+    if (isActive && pendingTextRect) {
       if (textInput.value.length > 0) {
-        drawTextOp({
+        drawTextOpOn(c, {
           x: pendingTextRect.x, y: pendingTextRect.y, w: pendingTextRect.w, h: pendingTextRect.h,
           bgTop: pendingTextRect.bgTop, bgBot: pendingTextRect.bgBot,
           text: textInput.value,
@@ -1657,50 +2047,70 @@
           fgColor: textColorInput.value
         });
       }
-      ctx.save();
-      ctx.strokeStyle = '#10b981';
-      ctx.setLineDash([5, 4]);
-      ctx.lineWidth = Math.max(2, canvas.width / 350);
-      ctx.strokeRect(pendingTextRect.x, pendingTextRect.y, pendingTextRect.w, pendingTextRect.h);
-      ctx.restore();
+      c.save();
+      c.strokeStyle = '#10b981';
+      c.setLineDash([5, 4]);
+      c.lineWidth = Math.max(2, w / 350);
+      c.strokeRect(pendingTextRect.x, pendingTextRect.y, pendingTextRect.w, pendingTextRect.h);
+      c.restore();
     }
 
-    if (pendingCropRect) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.fillRect(0, 0, canvas.width, pendingCropRect.y);
-      ctx.fillRect(0, pendingCropRect.y + pendingCropRect.h, canvas.width, canvas.height - (pendingCropRect.y + pendingCropRect.h));
-      ctx.fillRect(0, pendingCropRect.y, pendingCropRect.x, pendingCropRect.h);
-      ctx.fillRect(pendingCropRect.x + pendingCropRect.w, pendingCropRect.y, canvas.width - (pendingCropRect.x + pendingCropRect.w), pendingCropRect.h);
-      ctx.strokeStyle = '#10b981';
-      ctx.setLineDash([6, 4]);
-      ctx.lineWidth = Math.max(2, canvas.width / 350);
-      ctx.strokeRect(pendingCropRect.x, pendingCropRect.y, pendingCropRect.w, pendingCropRect.h);
-      ctx.restore();
+    if (isActive && pendingCropRect) {
+      c.save();
+      c.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      c.fillRect(0, 0, w, pendingCropRect.y);
+      c.fillRect(0, pendingCropRect.y + pendingCropRect.h, w, h - (pendingCropRect.y + pendingCropRect.h));
+      c.fillRect(0, pendingCropRect.y, pendingCropRect.x, pendingCropRect.h);
+      c.fillRect(pendingCropRect.x + pendingCropRect.w, pendingCropRect.y, w - (pendingCropRect.x + pendingCropRect.w), pendingCropRect.h);
+      c.strokeStyle = '#10b981';
+      c.setLineDash([6, 4]);
+      c.lineWidth = Math.max(2, w / 350);
+      c.strokeRect(pendingCropRect.x, pendingCropRect.y, pendingCropRect.w, pendingCropRect.h);
+      c.restore();
     }
 
-    if (currentOp && currentOp.kind !== 'annotate' && currentOp.type !== 'brush') {
-      ctx.save();
-      ctx.strokeStyle = '#f4f4f5';
-      ctx.lineWidth = Math.max(2, canvas.width / 350);
-      if (currentOp.kind === 'select') {
-        ctx.setLineDash([6, 4]);
-        ctx.strokeRect(
+    if (isActive && currentOp && currentOp.kind !== 'annotate' && currentOp.type !== 'brush') {
+      c.save();
+      c.lineWidth = Math.max(2, w / 350);
+      if (currentOp.kind === 'eraseSelect' && currentOp.points.length > 1) {
+        c.strokeStyle = '#10b981';
+        c.fillStyle = 'rgba(16, 185, 129, 0.2)';
+        c.setLineDash([6, 4]);
+        c.beginPath();
+        c.moveTo(currentOp.points[0].x, currentOp.points[0].y);
+        for (let i = 1; i < currentOp.points.length; i++) c.lineTo(currentOp.points[i].x, currentOp.points[i].y);
+        c.closePath();
+        c.fill();
+        c.stroke();
+      } else if (currentOp.kind === 'select') {
+        c.strokeStyle = '#f4f4f5';
+        c.setLineDash([6, 4]);
+        c.strokeRect(
           Math.min(currentOp.x0, currentOp.x1),
           Math.min(currentOp.y0, currentOp.y1),
           Math.abs(currentOp.x1 - currentOp.x0),
           Math.abs(currentOp.y1 - currentOp.y0)
         );
       } else {
-        traceShape(ctx, currentOp);
-        ctx.stroke();
+        c.strokeStyle = '#f4f4f5';
+        traceShape(c, currentOp);
+        c.stroke();
       }
-      ctx.restore();
+      c.restore();
     }
   }
 
+  function renderActive() {
+    const doc = getActiveDoc();
+    if (doc) renderDoc(doc);
+  }
+
+  function renderAll() {
+    for (const d of docs) renderDoc(d);
+  }
+
   // =========================================================================
-  // MULTI-FORMAT & MULTI-PAGE PDF ENCODERS (100% OFFLINE)
+  // MULTI-FORMAT & MULTI-PAGE PDF ENCODERS
   // =========================================================================
   function encodeBmpBlob(srcCanvas) {
     const w = srcCanvas.width, h = srcCanvas.height;
@@ -1728,9 +2138,7 @@
       for (let x = 0; x < w; x++) {
         const s = srcRow + x * 4;
         const d = dstRow + x * 3;
-        u8[d] = pixels[s + 2];
-        u8[d + 1] = pixels[s + 1];
-        u8[d + 2] = pixels[s];
+        u8[d] = pixels[s + 2]; u8[d + 1] = pixels[s + 1]; u8[d + 2] = pixels[s];
       }
     }
     return new Blob([buf], { type: 'image/bmp' });
@@ -1739,8 +2147,7 @@
   async function encodeIcoBlob(srcCanvas) {
     const size = 256;
     const icoCanvas = document.createElement('canvas');
-    icoCanvas.width = size;
-    icoCanvas.height = size;
+    icoCanvas.width = size; icoCanvas.height = size;
     const ictx = icoCanvas.getContext('2d');
     const scale = Math.min(size / srcCanvas.width, size / srcCanvas.height);
     const dw = Math.round(srcCanvas.width * scale);
@@ -1749,15 +2156,11 @@
 
     const pngBlob = await new Promise(r => icoCanvas.toBlob(r, 'image/png'));
     const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-
     const buf = new ArrayBuffer(22 + pngBytes.length);
     const dv = new DataView(buf);
-    dv.setUint16(2, 1, true);
-    dv.setUint16(4, 1, true);
-    dv.setUint16(10, 1, true);
-    dv.setUint16(12, 32, true);
-    dv.setUint32(14, pngBytes.length, true);
-    dv.setUint32(18, 22, true);
+    dv.setUint16(2, 1, true); dv.setUint16(4, 1, true);
+    dv.setUint16(10, 1, true); dv.setUint16(12, 32, true);
+    dv.setUint32(14, pngBytes.length, true); dv.setUint32(18, 22, true);
     new Uint8Array(buf, 22).set(pngBytes);
     return new Blob([buf], { type: 'image/x-icon' });
   }
@@ -1770,52 +2173,40 @@
     const pushStr = s => { const b = enc.encode(s); parts.push(b); len += b.length; };
     const pushBytes = b => { parts.push(b); len += b.length; };
 
-    // Prepare JPEG streams for each page
     const pages = [];
     for (const src of canvases) {
       const flat = document.createElement('canvas');
-      flat.width = src.width;
-      flat.height = src.height;
+      flat.width = src.width; flat.height = src.height;
       const fctx = flat.getContext('2d');
-      fctx.fillStyle = '#ffffff';
-      fctx.fillRect(0, 0, flat.width, flat.height);
+      fctx.fillStyle = '#ffffff'; fctx.fillRect(0, 0, flat.width, flat.height);
       fctx.drawImage(src, 0, 0);
       const jpegBlob = await new Promise(r => flat.toBlob(r, 'image/jpeg', quality));
       const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
       const maxPt = 595.28;
       const scale = Math.min(1, maxPt / flat.width);
       pages.push({
-        w: flat.width,
-        h: flat.height,
+        w: flat.width, h: flat.height,
         ptW: +(flat.width * scale).toFixed(2),
         ptH: +(flat.height * scale).toFixed(2),
         jpegBytes
       });
     }
 
-    // Object IDs: 1 = Catalog, 2 = Pages, then per page i: pageObj=3+3i, imgObj=4+3i, contentObj=5+3i
     pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
-
     offsets.push(len);
     pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-
     const kidsRefs = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
     offsets.push(len);
     pushStr(`2 0 obj\n<< /Type /Pages /Kids [${kidsRefs}] /Count ${pages.length} >>\nendobj\n`);
 
     pages.forEach((p, i) => {
-      const pageId = 3 + i * 3;
-      const imgId = 4 + i * 3;
-      const contentId = 5 + i * 3;
-
+      const pageId = 3 + i * 3, imgId = 4 + i * 3, contentId = 5 + i * 3;
       offsets.push(len);
       pushStr(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${p.ptW} ${p.ptH}] /Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`);
-
       offsets.push(len);
       pushStr(`${imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpegBytes.length} >>\nstream\n`);
       pushBytes(p.jpegBytes);
       pushStr('\nendstream\nendobj\n');
-
       const contentStream = `q\n${p.ptW} 0 0 ${p.ptH} 0 0 cm\n/Im0 Do\nQ\n`;
       offsets.push(len);
       pushStr(`${contentId} 0 obj\n<< /Length ${contentStream.length} >>\nstream\n${contentStream}endstream\nendobj\n`);
@@ -1823,11 +2214,8 @@
 
     const xrefStart = len;
     pushStr(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
-    for (let i = 1; i < offsets.length; i++) {
-      pushStr(String(offsets[i]).padStart(10, '0') + ' 00000 n \n');
-    }
+    for (let i = 1; i < offsets.length; i++) pushStr(String(offsets[i]).padStart(10, '0') + ' 00000 n \n');
     pushStr(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`);
-
     return new Blob(parts, { type: 'application/pdf' });
   }
 
@@ -1839,11 +2227,9 @@
     let targetCanvas = srcCanvas;
     if (mime === 'image/jpeg') {
       targetCanvas = document.createElement('canvas');
-      targetCanvas.width = srcCanvas.width;
-      targetCanvas.height = srcCanvas.height;
+      targetCanvas.width = srcCanvas.width; targetCanvas.height = srcCanvas.height;
       const tctx = targetCanvas.getContext('2d');
-      tctx.fillStyle = '#ffffff';
-      tctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+      tctx.fillStyle = '#ffffff'; tctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
       tctx.drawImage(srcCanvas, 0, 0);
     }
 
@@ -1899,7 +2285,6 @@
       return false;
     }
 
-    // SAVE
     if (bridge && typeof bridge.saveImage === 'function') {
       const b64 = await blobToBase64(blob);
       const res = bridge.saveImage(b64, resolvedMime, filename);
@@ -1940,8 +2325,7 @@
 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
+    a.href = url; a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1951,7 +2335,9 @@
   }
 
   async function exportAndDeliver(targetCanvas, requestedMime, quality, baseName, action) {
-    const resolvedMime = requestedMime === 'same' ? originalMime : requestedMime;
+    const doc = getActiveDoc();
+    const fallbackMime = doc ? doc.mime : 'image/png';
+    const resolvedMime = requestedMime === 'same' ? fallbackMime : requestedMime;
     const ext = MIME_TO_EXT[resolvedMime] || 'png';
     const safeBase = (baseName || 'veilshot_clean').replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'veilshot_clean';
     const filename = `${safeBase}.${ext}`;
@@ -1963,19 +2349,20 @@
   }
 
   shareBtn.addEventListener('click', async () => {
-    if (!sourceCanvas) return;
+    const doc = getActiveDoc();
+    if (!doc) return;
     commitMovePatch();
     closeTextBar();
-    const clean = renderCleanCanvasForAnalysis();
+    const clean = renderCleanCanvasForDoc(doc);
     const chosenFmt = exportFormatSelect.value;
     const q = (parseInt(exportQualityInput.value, 10) || 92) / 100;
-    await exportAndDeliver(clean, chosenFmt, q, `${originalBaseName}_clean`, 'share');
+    await exportAndDeliver(clean, chosenFmt, q, `${doc.baseName}_clean`, 'share');
   });
 
-  // Export Modal
   function updateExportModalUI() {
+    const doc = getActiveDoc();
     const val = exportFormatSelect.value;
-    const resolved = val === 'same' ? originalMime : val;
+    const resolved = val === 'same' ? (doc ? doc.mime : 'image/png') : val;
     const needsQuality = resolved === 'image/jpeg' || resolved === 'image/webp' || resolved === 'application/pdf';
     qualityField.style.display = needsQuality ? 'flex' : 'none';
     qualityVal.textContent = `${exportQualityInput.value}%`;
@@ -1985,12 +2372,13 @@
   }
 
   function openExportModal(mode) {
-    if (!sourceCanvas) return;
+    const doc = getActiveDoc();
+    if (!doc) return;
     commitMovePatch();
     closeTextBar();
     exportTargetMode = mode;
     exportModalTitle.textContent = mode === 'crop' ? 'Seçili Parçayı Kaydet' : 'Görseli Kaydet';
-    exportNameInput.value = mode === 'crop' ? `${originalBaseName}_parca` : `${originalBaseName}_clean`;
+    exportNameInput.value = mode === 'crop' ? `${doc.baseName}_parca` : `${doc.baseName}_clean`;
     updateExportModalUI();
     exportModal.classList.add('open');
   }
@@ -2006,7 +2394,9 @@
   exportQualityInput.addEventListener('input', updateExportModalUI);
 
   async function runModalExport(action) {
-    const targetCanvas = exportTargetMode === 'crop' ? buildCroppedCanvas() : renderCleanCanvasForAnalysis();
+    const doc = getActiveDoc();
+    if (!doc) { closeExportModal(); return; }
+    const targetCanvas = exportTargetMode === 'crop' ? buildCroppedCanvas() : renderCleanCanvasForDoc(doc);
     if (!targetCanvas) { closeExportModal(); return; }
     const fmt = exportFormatSelect.value;
     const q = (parseInt(exportQualityInput.value, 10) || 92) / 100;
@@ -2019,7 +2409,7 @@
   modalShareBtn.addEventListener('click', () => runModalExport('share'));
 
   // =========================================================================
-  // BATCH PROCESSING MODAL (Multi-file EXIF Strip, Convert & Multi-Page PDF)
+  // BATCH PROCESSING MODAL
   // =========================================================================
   function updateBatchUI() {
     const fmt = batchFormatSelect.value;
@@ -2049,14 +2439,8 @@
     updateBatchUI();
   }
 
-  function openBatchModal() {
-    updateBatchUI();
-    batchModal.classList.add('open');
-  }
-
-  function closeBatchModal() {
-    batchModal.classList.remove('open');
-  }
+  function openBatchModal() { updateBatchUI(); batchModal.classList.add('open'); }
+  function closeBatchModal() { batchModal.classList.remove('open'); }
 
   batchBtn.addEventListener('click', openBatchModal);
   closeBatchModalBtn.addEventListener('click', closeBatchModal);
@@ -2066,10 +2450,7 @@
 
   batchFileInput.addEventListener('change', e => {
     const list = e.target.files ? Array.from(e.target.files) : [];
-    if (list.length) {
-      batchFiles = list;
-      renderBatchList();
-    }
+    if (list.length) { batchFiles = list; renderBatchList(); }
     batchFileInput.value = '';
   });
 
@@ -2120,6 +2501,6 @@
   batchRunBtn.addEventListener('click', () => runBatch('save'));
   batchSharePdfBtn.addEventListener('click', () => runBatch('share'));
 
-  // Init drawBar for default brush tool
   updateDrawBar();
+  syncToolbarAvailability();
 })();
