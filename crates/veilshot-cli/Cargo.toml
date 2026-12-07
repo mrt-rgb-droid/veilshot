@@ -1,0 +1,15 @@
+[package]
+name = "veilshot-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VeilShot yuksek guvenlikli cevrimdisi OCR, manuel sekil ve ters sansur CLI araci"
+
+[[bin]]
+name = "veilshot"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+veilshot-core = { path = "../veilshot-core" }
+veilshot-ocr = { path = "../veilshot-ocr" }

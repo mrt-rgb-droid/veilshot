@@ -1,0 +1,12 @@
+# VeilShot Varsayilan Hassas Veri Kurallari
+# Topluluk yeni ulke formatlari veya ozel kaliplar icin bu dosyaya PR acabilir.
+
+[metadata]
+version = "1.0.0"
+description = "Varsayilan finansal, kimlik, iletisim, bakiye ve gelistirici gizlilik kurallari"
+
+[custom]
+# Kendi sirket adinizi, musteri isminizi veya gizlemek istediginiz kelimeleri ekleyin:
+banned_words = [
+    "GIZLI_PROJE_KODU",
+]

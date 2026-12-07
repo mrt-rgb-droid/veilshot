@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>VeilShot v1.0 — %100 Çevrimdışı Sansürleyici</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --border: #1f2937;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+    header {
+      padding: 12px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }
+    .badge {
+      font-size: 0.72rem;
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .toolbar {
+      padding: 10px 14px;
+      background: #0f172a;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    button, label.btn {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button.active, button.primary {
+      background: var(--accent);
+      color: #022c22;
+      border-color: var(--accent);
+    }
+    button.danger {
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    select {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+    }
+    .warn-bar {
+      display: none;
+      background: rgba(245, 158, 11, 0.14);
+      color: #fde68a;
+      border-bottom: 1px solid rgba(245, 158, 11, 0.35);
+      padding: 7px 14px;
+      font-size: 0.82rem;
+    }
+    main {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      overflow: auto;
+    }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      max-width: 440px;
+      padding: 36px 24px;
+      border: 2px dashed #334155;
+      border-radius: 16px;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 75vh;
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      touch-action: none;
+      display: none;
+      background: #000;
+    }
+    footer {
+      padding: 8px 14px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>VeilShot v1.0</span>
+      <span class="badge">%100 Çevrimdışı • Sıfır İnternet • EXIF Temiz</span>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <label class="btn" for="fileInput">Görsel Seç</label>
+      <input id="fileInput" type="file" accept="image/*" style="display:none" />
+      <button id="autoScanBtn" style="display:none;" disabled>Otomatik Tara (OCR)</button>
+      <button id="downloadBtn" class="primary" disabled>Temiz PNG İndir</button>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <button class="tool active" data-tool="lasso">Serbest Yuvarlak (Parmak)</button>
+    <button class="tool" data-tool="ellipse">Yuvarlak / Oval</button>
+    <button class="tool" data-tool="rect">Dikdörtgen</button>
+    <button id="invertBtn">Ters Sansür (Spotlight): KAPALI</button>
+    <button id="amountsBtn" style="display:none;">Tutarları Gizle (₺/$/€): KAPALI</button>
+    <select id="styleSelect">
+      <option value="solid">Düz Renk Blok (En Güvenli)</option>
+      <option value="smart">Akıllı Arka Plan Dolgusu</option>
+      <option value="mosaic">Mozaik (Düşük Güvenlik)</option>
+    </select>
+    <button id="undoBtn">Geri Al</button>
+    <button id="clearBtn" class="danger">Temizle</button>
+  </div>
+
+  <div id="warnBar" class="warn-bar">
+    Uyarı: Mozaik yöntemi yapay zeka araçlarıyla kısmen geri çözülebilir. IBAN, TCKN ve şifreler için "Düz Renk Blok" önerilir.
+  </div>
+
+  <main>
+    <div id="emptyState" class="empty">
+      <h3 style="color:#f3f4f6; margin-top:0;">Ekran Görüntüsünü Seç</h3>
+      <p>Görselin cihazından dışarı çıkmaz. Parmağınla veya fareyle istediğin yeri yuvarlak içine al, kutu çiz ya da Ters Sansür ile sadece göstermek istediğin alanı açık bırak.</p>
+    </div>
+    <canvas id="canvas"></canvas>
+  </main>
+
+  <footer>
+    <span id="statusText">Hazır — Görsel bekleniyor</span>
+    <span>Çıktı PNG sıfırdan kodlanır (EXIF / GPS tamamen silinir)</span>
+  </footer>
+
+  <script>
+    const isTauri = Boolean(window.__TAURI_INTERNALS__);
+    const fileInput = document.getElementById('fileInput');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const emptyState = document.getElementById('emptyState');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const autoScanBtn = document.getElementById('autoScanBtn');
+    const amountsBtn = document.getElementById('amountsBtn');
+    const styleSelect = document.getElementById('styleSelect');
+    const warnBar = document.getElementById('warnBar');
+    const invertBtn = document.getElementById('invertBtn');
+    const statusText = document.getElementById('statusText');
+
+    if (isTauri) {
+      autoScanBtn.style.display = 'inline-flex';
+      amountsBtn.style.display = 'inline-flex';
+    }
+
+    let sourceImg = null;
+    let sourceBase64 = '';
+    let tool = 'lasso';
+    let invertMode = false;
+    let hideAmounts = false;
+    let shapes = [];
+    let drawing = false;
+    let currentShape = null;
+
+    document.querySelectorAll('.tool').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tool').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        tool = btn.dataset.tool;
+      });
+    });
+
+    styleSelect.addEventListener('change', () => {
+      warnBar.style.display = styleSelect.value === 'mosaic' ? 'block' : 'none';
+      render();
+    });
+
+    invertBtn.addEventListener('click', () => {
+      invertMode = !invertMode;
+      invertBtn.textContent = `Ters Sansür (Spotlight): ${invertMode ? 'AÇIK' : 'KAPALI'}`;
+      invertBtn.classList.toggle('active', invertMode);
+      render();
+    });
+
+    amountsBtn.addEventListener('click', () => {
+      hideAmounts = !hideAmounts;
+      amountsBtn.textContent = `Tutarları Gizle (₺/$/€): ${hideAmounts ? 'AÇIK' : 'KAPALI'}`;
+      amountsBtn.classList.toggle('active', hideAmounts);
+    });
+
+    document.getElementById('undoBtn').addEventListener('click', () => {
+      shapes.pop();
+      render();
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', () => {
+      shapes = [];
+      render();
+    });
+
+    fileInput.addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const dataUrl = ev.target.result;
+        sourceBase64 = dataUrl.split(',')[1] || '';
+        const img = new Image();
+        img.onload = () => {
+          sourceImg = img;
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          shapes = [];
+          emptyState.style.display = 'none';
+          canvas.style.display = 'block';
+          downloadBtn.disabled = false;
+          autoScanBtn.disabled = false;
+          render();
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    autoScanBtn.addEventListener('click', async () => {
+      if (!isTauri || !sourceBase64) return;
+      statusText.textContent = 'Yerel OCR taranıyor...';
+      try {
+        const found = await window.__TAURI_INTERNALS__.invoke('auto_scan_image', {
+          imageBase64: sourceBase64,
+          profile: 'developer',
+          hideAmounts
+        });
+        found.forEach(b => {
+          shapes.push({ type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
+        });
+        render();
+        statusText.textContent = `OCR tamamlandı: ${found.length} hassas alan eklendi`;
+      } catch (err) {
+        statusText.textContent = `OCR hatası: ${err}`;
+      }
+    });
+
+    function getPos(ev) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+        y: (ev.clientY - rect.top) * (canvas.height / rect.height)
+      };
+    }
+
+    canvas.addEventListener('pointerdown', ev => {
+      if (!sourceImg) return;
+      canvas.setPointerCapture(ev.pointerId);
+      drawing = true;
+      const p = getPos(ev);
+      if (tool === 'lasso') {
+        currentShape = { type: 'lasso', points: [p] };
+      } else if (tool === 'ellipse') {
+        currentShape = { type: 'ellipse', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      } else {
+        currentShape = { type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      }
+      render();
+    });
+
+    canvas.addEventListener('pointermove', ev => {
+      if (!drawing || !currentShape) return;
+      const p = getPos(ev);
+      if (currentShape.type === 'lasso') {
+        currentShape.points.push(p);
+      } else {
+        currentShape.x1 = p.x;
+        currentShape.y1 = p.y;
+      }
+      render();
+    });
+
+    function finishDraw() {
+      if (!drawing || !currentShape) return;
+      drawing = false;
+      shapes.push(currentShape);
+      currentShape = null;
+      render();
+    }
+    canvas.addEventListener('pointerup', finishDraw);
+    canvas.addEventListener('pointercancel', finishDraw);
+
+    function tracePath(c, s) {
+      c.beginPath();
+      if (s.type === 'rect') {
+        c.rect(Math.min(s.x0, s.x1), Math.min(s.y0, s.y1), Math.abs(s.x1 - s.x0), Math.abs(s.y1 - s.y0));
+      } else if (s.type === 'ellipse') {
+        const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
+        c.ellipse(cx, cy, Math.max(1, Math.abs(s.x1 - s.x0) / 2), Math.max(1, Math.abs(s.y1 - s.y0) / 2), 0, 0, Math.PI * 2);
+      } else if (s.type === 'lasso' && s.points.length > 1) {
+        c.moveTo(s.points[0].x, s.points[0].y);
+        for (let i = 1; i < s.points.length; i++) c.lineTo(s.points[i].x, s.points[i].y);
+        c.closePath();
+      }
+    }
+
+    function applyFill(s, style) {
+      ctx.save();
+      tracePath(ctx, s);
+      ctx.clip();
+
+      if (style === 'solid') {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else if (style === 'smart') {
+        const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(s.type === 'lasso' ? s.points[0].x : s.x0)));
+        const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(s.type === 'lasso' ? s.points[0].y : s.y0)));
+        const d = ctx.getImageData(px, py, 1, 1).data;
+        ctx.fillStyle = `rgb(${d[0]}, ${d[1]}, ${d[2]})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else if (style === 'mosaic') {
+        const scale = 0.06;
+        const tmp = document.createElement('canvas');
+        tmp.width = Math.max(1, Math.floor(canvas.width * scale));
+        tmp.height = Math.max(1, Math.floor(canvas.height * scale));
+        tmp.getContext('2d').drawImage(sourceImg, 0, 0, tmp.width, tmp.height);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(tmp, 0, 0, canvas.width, canvas.height);
+        ctx.imageSmoothingEnabled = true;
+      }
+      ctx.restore();
+    }
+
+    function render() {
+      if (!sourceImg) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const all = currentShape ? [...shapes, currentShape] : shapes;
+      const style = styleSelect.value;
+
+      if (invertMode && all.length > 0) {
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.save();
+        ctx.beginPath();
+        all.forEach(s => {
+          if (s.type === 'rect') {
+            ctx.rect(Math.min(s.x0, s.x1), Math.min(s.y0, s.y1), Math.abs(s.x1 - s.x0), Math.abs(s.y1 - s.y0));
+          } else if (s.type === 'ellipse') {
+            const cx = (s.x0 + s.x1) / 2, cy = (s.y0 + s.y1) / 2;
+            const rx = Math.max(1, Math.abs(s.x1 - s.x0) / 2);
+            const ry = Math.max(1, Math.abs(s.y1 - s.y0) / 2);
+            ctx.moveTo(cx + rx, cy);
+            ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+          } else if (s.type === 'lasso' && s.points.length > 1) {
+            ctx.moveTo(s.points[0].x, s.points[0].y);
+            for (let i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x, s.points[i].y);
+            ctx.closePath();
+          }
+        });
+        ctx.clip();
+        ctx.drawImage(sourceImg, 0, 0);
+        ctx.restore();
+      } else {
+        ctx.drawImage(sourceImg, 0, 0);
+        all.forEach(s => applyFill(s, style));
+      }
+
+      if (currentShape) {
+        ctx.save();
+        tracePath(ctx, currentShape);
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = Math.max(2, canvas.width / 300);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      statusText.textContent = `${shapes.length} alan seçildi (${invertMode ? 'Ters Sansür' : 'Gizleme Modu'})`;
+    }
+
+    downloadBtn.addEventListener('click', () => {
+      if (!sourceImg) return;
+      canvas.toBlob(blob => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'veilshot_temiz.png';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+      }, 'image/png');
+    });
+  </script>
+</body>
+</html>

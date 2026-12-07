@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/veilshot-core",
+    "crates/veilshot-ocr",
+    "crates/veilshot-cli",
+]
+exclude = [
+    "apps/veilshot-app/src-tauri",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"

@@ -1,0 +1,9 @@
+[package]
+name = "veilshot-ocr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VeilShot %100 cevrimdisi, bellek ici (stdin/stdout) yerel OCR motoru"
+
+[dependencies]
+veilshot-core = { path = "../veilshot-core" }

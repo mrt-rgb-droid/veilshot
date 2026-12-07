@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "VeilShot minimum yetkili sifir-internet guvenlik profili",
+  "windows": ["main"],
+  "permissions": [
+    "core:default"
+  ]
+}

@@ -1,0 +1,9 @@
+/target
+/apps/veilshot-app/src-tauri/target
+*.png
+*.jpg
+*.jpeg
+!assets/*.png
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,21 @@
+[package]
+name = "veilshot-app"
+version = "1.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "VeilShot Tauri v2 masaustu ve Android uygulamasi"
+
+[lib]
+name = "veilshot_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+veilshot-core = { path = "../../../crates/veilshot-core" }
+veilshot-ocr = { path = "../../../crates/veilshot-ocr" }

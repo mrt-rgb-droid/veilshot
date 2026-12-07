@@ -1,0 +1,39 @@
+name: VeilShot Auto Release (Win / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset_name: veilshot-linux-x86_64
+            bin_path: target/release/veilshot
+          - os: windows-latest
+            asset_name: veilshot-windows-x86_64.exe
+            bin_path: target/release/veilshot.exe
+          - os: macos-latest
+            asset_name: veilshot-macos-arm64
+            bin_path: target/release/veilshot
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release --bin veilshot
+      - name: Dosyayi isimlendir
+        shell: bash
+        run: cp "${{ matrix.bin_path }}" "${{ matrix.asset_name }}"
+      - name: GitHub Release'e yukle
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset_name }}
