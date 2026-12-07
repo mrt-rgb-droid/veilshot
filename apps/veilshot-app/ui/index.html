@@ -112,14 +112,15 @@
   <!-- Sub-bar 2: Content-Aware Erase Options -->
   <div id="eraseBar" class="context-bar">
     <div class="seg-group">
-      <button class="sub-tool active" data-tool="erase" title="Çember içine alarak kaldır">Çember</button>
-      <button class="sub-tool" data-tool="eraseBrush" title="Fırçayla boyayarak kaldır">Fırça</button>
+      <button class="sub-tool active" data-tool="eraseBrush" title="Fırçayla tek hamlede kaldır">Fırça</button>
+      <button class="sub-tool" data-tool="eraseRect" title="Kutu içine alarak kaldır">Kutu</button>
+      <button class="sub-tool" data-tool="erase" title="Çember içine alarak kaldır">Çember</button>
     </div>
-    <div id="eraseSizeWrap" class="inline-field" style="display:none;">
-      <span class="bar-label">Boyut <strong id="eraseSizeVal">34</strong></span>
-      <input id="eraseSizeInput" type="range" min="10" max="90" value="34" style="width:90px;" />
+    <div id="eraseSizeWrap" class="inline-field">
+      <span class="bar-label">Boyut <strong id="eraseSizeVal">38</strong></span>
+      <input id="eraseSizeInput" type="range" min="12" max="100" value="38" style="width:95px;" />
     </div>
-    <span class="bar-label">İçeriğe duyarlı doku sentezi — logo veya nesneyi çevreleyin</span>
+    <span class="bar-label">Nesnenin üstünden geçin — arka plan iz bırakmadan tamamlanır</span>
   </div>
 
   <!-- Sub-bar 3: Annotate Options -->

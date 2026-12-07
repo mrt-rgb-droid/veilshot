@@ -102,7 +102,7 @@
   const modeSubTool = {
     pan: 'pan',
     redact: 'brush',
-    erase: 'erase',
+    erase: 'eraseBrush',
     text: 'text',
     annotate: 'arrow',
     layout: 'crop'
@@ -115,7 +115,7 @@
   let textItalic = false;
   let textShadow = false;
   let strokeSize = 28;
-  let eraseSize = 34;
+  let eraseSize = 38;
   let annotateSize = 26;
   let drawColor = '#ef4444';
 
@@ -300,7 +300,8 @@
     if (tool === 'pan') setStatus('Gezin: Boyama yapmadan sahneyi sürükleyip gezebilirsiniz');
     else if (tool === 'brush') setStatus('Sansür Fırçası: Gizlemek istediğiniz yerin üstünden geçin');
     else if (tool === 'erase') setStatus('Logo / Nesne Kaldır: Temizlemek istediğiniz nesneyi çember içine alın');
-    else if (tool === 'eraseBrush') setStatus('Logo / Nesne Kaldır: Temizlemek istediğiniz nesneyi boyayın');
+    else if (tool === 'eraseBrush') setStatus('Logo / Nesne Kaldır: Temizlemek istediğiniz nesneyi tek hamlede boyayın');
+    else if (tool === 'eraseRect') setStatus('Logo / Nesne Kaldır: Temizlemek istediğiniz alanı kutu içine alın');
     else if (tool === 'arrow') setStatus('Ok: Başlangıçtan hedefe sürükleyin');
     else if (tool === 'highlight') setStatus('Fosforlu Vurgu: Önemli satırların üstünden geçin');
     else if (tool === 'move') setStatus('Kes & Taşı: Taşımak istediğiniz alanı seçin');
@@ -681,11 +682,105 @@
   }
 
   // =========================================================================
-  // EXEMPLAR-BASED CONTENT-AWARE PATCH-MATCH INPAINTING (CRIMINISI ALGORITHM)
-  // Copies REAL surrounding crisp texture/sky/background — NOT blurry smudge!
+  // TWO-STAGE CLEAN OBJECT REMOVER & SPOTLESS TEXT BACKGROUND ERASER
+  // Stage 1: Dilated-mask harmonic baseline (zero leftover fringes)
+  // Stage 2: Color-gated local texture transfer (rejects nearby text/borders!)
   // =========================================================================
+  function trimmedMedianRgb(samples) {
+    if (!samples.length) return [24, 24, 28];
+    const rs = samples.map(s => s[0]).sort((a, b) => a - b);
+    const gs = samples.map(s => s[1]).sort((a, b) => a - b);
+    const bs = samples.map(s => s[2]).sort((a, b) => a - b);
+    const lo = Math.floor(samples.length * 0.25);
+    const hi = Math.max(lo + 1, Math.ceil(samples.length * 0.75));
+    let r = 0, g = 0, b = 0, n = hi - lo;
+    for (let i = lo; i < hi; i++) { r += rs[i]; g += gs[i]; b += bs[i]; }
+    return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+  }
+
+  // Spotless text background eraser: uses 4-edge trimmed median bilinear fill + feathered edge.
+  // NEVER copies neighboring letters or borders into the erased word!
+  function buildCleanTextBackground(cleanCanvas, x, y, w, h) {
+    const pad = 4;
+    const rx = Math.max(0, Math.floor(x) - pad);
+    const ry = Math.max(0, Math.floor(y) - pad);
+    const rr = Math.min(cleanCanvas.width, Math.ceil(x + w) + pad);
+    const rb = Math.min(cleanCanvas.height, Math.ceil(y + h) + pad);
+    const rw = rr - rx;
+    const rh = rb - ry;
+    if (rw < 4 || rh < 4) return null;
+
+    const cctx = cleanCanvas.getContext('2d', { willReadFrequently: true });
+    const sampleStrip = (sx, sy, sw, sh) => {
+      const cx = Math.max(0, Math.min(cleanCanvas.width - 1, Math.floor(sx)));
+      const cy = Math.max(0, Math.min(cleanCanvas.height - 1, Math.floor(sy)));
+      const cw = Math.max(1, Math.min(cleanCanvas.width - cx, Math.floor(sw)));
+      const ch = Math.max(1, Math.min(cleanCanvas.height - cy, Math.floor(sh)));
+      const d = cctx.getImageData(cx, cy, cw, ch).data;
+      const out = [];
+      const step = Math.max(1, Math.floor((cw * ch) / 48));
+      for (let i = 0; i < cw * ch; i += step) {
+        const p = i * 4;
+        out.push([d[p], d[p + 1], d[p + 2]]);
+      }
+      return out;
+    };
+
+    const topStrip = sampleStrip(x, y - 4, w, 3);
+    const botStrip = sampleStrip(x, y + h + 1, w, 3);
+    const leftStrip = sampleStrip(x - 4, y, 3, h);
+    const rightStrip = sampleStrip(x + w + 1, y, 3, h);
+
+    // Compute 4 corner trimmed medians so horizontal AND vertical gradients match seamlessly
+    const halfTop = Math.max(1, Math.floor(topStrip.length / 2));
+    const halfBot = Math.max(1, Math.floor(botStrip.length / 2));
+    const tl = trimmedMedianRgb(topStrip.slice(0, halfTop).concat(leftStrip.slice(0, Math.max(1, Math.floor(leftStrip.length / 2)))));
+    const tr = trimmedMedianRgb(topStrip.slice(halfTop).concat(rightStrip.slice(0, Math.max(1, Math.floor(rightStrip.length / 2)))));
+    const bl = trimmedMedianRgb(botStrip.slice(0, halfBot).concat(leftStrip.slice(Math.floor(leftStrip.length / 2))));
+    const br = trimmedMedianRgb(botStrip.slice(halfBot).concat(rightStrip.slice(Math.floor(rightStrip.length / 2))));
+
+    // Build full ROI with bilinear surface + 2px feathered border
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = rw; outCanvas.height = rh;
+    const octx = outCanvas.getContext('2d', { willReadFrequently: true });
+    octx.drawImage(cleanCanvas, rx, ry, rw, rh, 0, 0, rw, rh);
+    const imgData = octx.getImageData(0, 0, rw, rh);
+    const px = imgData.data;
+
+    // Expand inner erase region by 2px to swallow any anti-aliased edge of old letters
+    const ex0 = Math.max(1, Math.floor(x - rx) - 2);
+    const ey0 = Math.max(1, Math.floor(y - ry) - 2);
+    const ex1 = Math.min(rw - 2, Math.ceil(x + w - rx) + 2);
+    const ey1 = Math.min(rh - 2, Math.ceil(y + h - ry) + 2);
+    const ew = Math.max(1, ex1 - ex0);
+    const eh = Math.max(1, ey1 - ey0);
+
+    for (let py = ey0; py <= ey1; py++) {
+      const ty = (py - ey0) / eh;
+      const dEdgeY = Math.min(py - ey0, ey1 - py);
+      for (let pxx = ex0; pxx <= ex1; pxx++) {
+        const tx = (pxx - ex0) / ew;
+        const dEdgeX = Math.min(pxx - ex0, ex1 - pxx);
+        const alpha = Math.min(1, Math.min(dEdgeX, dEdgeY) / 2.2);
+
+        const r = (1 - tx) * (1 - ty) * tl[0] + tx * (1 - ty) * tr[0] + (1 - tx) * ty * bl[0] + tx * ty * br[0];
+        const g = (1 - tx) * (1 - ty) * tl[1] + tx * (1 - ty) * tr[1] + (1 - tx) * ty * bl[1] + tx * ty * br[1];
+        const b = (1 - tx) * (1 - ty) * tl[2] + tx * (1 - ty) * tr[2] + (1 - tx) * ty * bl[2] + tx * ty * br[2];
+
+        const idx = (py * rw + pxx) * 4;
+        px[idx] = Math.round(px[idx] * (1 - alpha) + r * alpha);
+        px[idx + 1] = Math.round(px[idx + 1] * (1 - alpha) + g * alpha);
+        px[idx + 2] = Math.round(px[idx + 2] * (1 - alpha) + b * alpha);
+        px[idx + 3] = 255;
+      }
+    }
+
+    octx.putImageData(imgData, 0, 0);
+    return { x: rx, y: ry, w: rw, h: rh, patchCanvas: outCanvas };
+  }
+
   function contentAwareInpaint(cleanCanvas, maskDrawerFn, bounds) {
-    const pad = 48; // Generous clean donor texture ring around the object
+    const pad = 34;
     const rx = Math.max(0, Math.floor(bounds.minX) - pad);
     const ry = Math.max(0, Math.floor(bounds.minY) - pad);
     const rr = Math.min(cleanCanvas.width, Math.ceil(bounds.maxX) + pad);
@@ -694,8 +789,7 @@
     const rh = rb - ry;
     if (rw < 12 || rh < 12) return null;
 
-    // Work at a fast crisp resolution (max 340px side) then composite cleanly
-    const maxWork = 340;
+    const maxWork = 360;
     const scale = Math.min(1, maxWork / Math.max(rw, rh));
     const ww = Math.max(16, Math.round(rw * scale));
     const wh = Math.max(16, Math.round(rh * scale));
@@ -707,7 +801,7 @@
     const imgData = wctx.getImageData(0, 0, ww, wh);
     const data = imgData.data;
 
-    // Rasterize mask at working scale
+    // Rasterize mask + 4px dilation to completely swallow anti-aliased fringes of logos/text
     const mCanvas = document.createElement('canvas');
     mCanvas.width = ww; mCanvas.height = wh;
     const mctx = mCanvas.getContext('2d', { willReadFrequently: true });
@@ -716,10 +810,14 @@
     mctx.translate(-rx, -ry);
     maskDrawerFn(mctx);
     mctx.restore();
-    const mBytes = mctx.getImageData(0, 0, ww, wh).data;
+    const rawMaskBytes = mctx.getImageData(0, 0, ww, wh).data;
 
     const total = ww * wh;
-    // target[i] = 1 means needs to be filled; origSource[i] = 1 means valid clean donor pixel
+    const rawM = new Uint8Array(total);
+    for (let i = 0; i < total; i++) rawM[i] = rawMaskBytes[i * 4] > 60 ? 1 : 0;
+
+    // 3px morphological dilation in working space
+    const dilR = Math.max(2, Math.round(3.5 * scale));
     const target = new Uint8Array(total);
     const origSource = new Uint8Array(total);
     let remaining = 0;
@@ -728,158 +826,144 @@
       for (let x = 0; x < ww; x++) {
         const i = y * ww + x;
         const insideBorder = x >= 2 && x < ww - 2 && y >= 2 && y < wh - 2;
-        if (insideBorder && mBytes[i * 4] > 90) {
-          target[i] = 1;
-          remaining++;
-        } else {
-          origSource[i] = 1;
+        let hit = false;
+        if (insideBorder) {
+          for (let dy = -dilR; dy <= dilR && !hit; dy++) {
+            const ny = y + dy;
+            if (ny < 0 || ny >= wh) continue;
+            const nr = ny * ww;
+            for (let dx = -dilR; dx <= dilR; dx++) {
+              const nx = x + dx;
+              if (nx >= 0 && nx < ww && rawM[nr + nx]) { hit = true; break; }
+            }
+          }
         }
+        if (hit) { target[i] = 1; remaining++; }
+        else { origSource[i] = 1; }
       }
     }
     if (remaining === 0) return null;
 
-    // Precompute valid donor patch centers (entire patch must lie in origSource!)
-    const half = Math.max(3, Math.min(5, Math.round(Math.min(ww, wh) * 0.025)));
-    const donorCenters = [];
-    const stride = ww * wh > 50000 ? 3 : 2;
-    for (let y = half; y < wh - half; y += stride) {
-      for (let x = half; x < ww - half; x += stride) {
-        let valid = true;
-        // Quick 5-point + corner validity check inside patch
-        for (let dy = -half; dy <= half && valid; dy += half) {
-          const row = (y + dy) * ww;
-          for (let dx = -half; dx <= half; dx += half) {
-            if (!origSource[row + x + dx]) { valid = false; break; }
-          }
+    // STAGE 1: Clean harmonic background baseline (coarse-to-fine Gauss-Seidel)
+    const baseR = new Float32Array(total);
+    const baseG = new Float32Array(total);
+    const baseB = new Float32Array(total);
+    const ringSamples = [];
+    for (let i = 0; i < total; i++) {
+      const p = i * 4;
+      baseR[i] = data[p]; baseG[i] = data[p + 1]; baseB[i] = data[p + 2];
+      if (!target[i]) {
+        const y = (i / ww) | 0, x = i - y * ww;
+        if (x > 1 && x < ww - 2 && y > 1 && y < wh - 2 &&
+            (target[i - 1] || target[i + 1] || target[i - ww] || target[i + ww])) {
+          ringSamples.push([data[p], data[p + 1], data[p + 2]]);
         }
-        if (valid) donorCenters.push((y << 16) | x);
       }
     }
+    const bgMed = trimmedMedianRgb(ringSamples);
+    for (let i = 0; i < total; i++) {
+      if (target[i]) { baseR[i] = bgMed[0]; baseG[i] = bgMed[1]; baseB[i] = bgMed[2]; }
+    }
 
-    if (donorCenters.length < 4) return null;
-
-    // Confidence map (1 for known, 0 for unknown)
-    const conf = new Float32Array(total);
-    for (let i = 0; i < total; i++) conf[i] = target[i] ? 0.0 : 1.0;
-
-    const maxIters = Math.ceil(remaining / (half * half)) + 400;
-    let iter = 0;
-
-    while (remaining > 0 && iter++ < maxIters) {
-      // 1. Find boundary pixel with highest Criminisi priority (Confidence * Data/Structure)
-      let bestP = -1;
-      let bestPri = -1;
-
-      for (let y = half; y < wh - half; y++) {
+    // Smooth harmonic solve (65 passes)
+    for (let iter = 0; iter < 65; iter++) {
+      for (let y = 1; y < wh - 1; y++) {
         const row = y * ww;
-        for (let x = half; x < ww - half; x++) {
+        for (let x = 1; x < ww - 1; x++) {
           const i = row + x;
           if (!target[i]) continue;
-          // Must touch at least one known pixel (4-neighbor)
-          if (target[i - 1] && target[i + 1] && target[i - ww] && target[i + ww]) continue;
-
-          // Confidence term + local structure gradient on known neighbors
-          let cSum = 0;
-          let gx = 0, gy = 0;
-          for (let dy = -half; dy <= half; dy += 2) {
-            const nr = (y + dy) * ww;
-            for (let dx = -half; dx <= half; dx += 2) {
-              cSum += conf[nr + x + dx];
-            }
-          }
-          // Compute simple Sobel gradient on known side
-          if (!target[i - 1] && !target[i + 1]) {
-            const pL = (i - 1) * 4, pR = (i + 1) * 4;
-            gx = Math.abs(data[pR] - data[pL]) + Math.abs(data[pR + 1] - data[pL + 1]);
-          }
-          if (!target[i - ww] && !target[i + ww]) {
-            const pU = (i - ww) * 4, pD = (i + ww) * 4;
-            gy = Math.abs(data[pD] - data[pU]) + Math.abs(data[pD + 1] - data[pU + 1]);
-          }
-
-          const pri = (cSum + 0.1) * (1.0 + (gx + gy) * 0.008);
-          if (pri > bestPri) {
-            bestPri = pri;
-            bestP = i;
-          }
-        }
-      }
-
-      if (bestP === -1) break;
-      const py = (bestP / ww) | 0;
-      const px = bestP - py * ww;
-
-      // 2. Collect known pixels inside the target patch for fast SSD matching
-      const knownOffsets = [];
-      for (let dy = -half; dy <= half; dy++) {
-        const nr = (py + dy) * ww;
-        for (let dx = -half; dx <= half; dx++) {
-          const ni = nr + px + dx;
-          if (!target[ni]) {
-            const p4 = ni * 4;
-            knownOffsets.push(dy, dx, data[p4], data[p4 + 1], data[p4 + 2]);
-          }
-        }
-      }
-
-      // 3. Find best-matching crisp donor patch (lowest SSD + mild spatial locality preference)
-      let bestDonor = donorCenters[0];
-      let bestScore = Infinity;
-      const kLen = knownOffsets.length;
-
-      for (let d = 0; d < donorCenters.length; d++) {
-        const packed = donorCenters[d];
-        const sy = packed >> 16;
-        const sx = packed & 0xffff;
-
-        let ssd = 0;
-        for (let k = 0; k < kLen; k += 5) {
-          const di = ((sy + knownOffsets[k]) * ww + (sx + knownOffsets[k + 1])) * 4;
-          const dr = data[di] - knownOffsets[k + 2];
-          const dg = data[di + 1] - knownOffsets[k + 3];
-          const db = data[di + 2] - knownOffsets[k + 4];
-          ssd += dr * dr + dg * dg + db * db;
-          if (ssd >= bestScore) break;
-        }
-
-        // Mild distance bias so local gradient/sky/water wins over distant similar colors
-        const distPen = ((sx - px) * (sx - px) + (sy - py) * (sy - py)) * 0.18;
-        const score = ssd + distPen;
-        if (score < bestScore) {
-          bestScore = score;
-          bestDonor = packed;
-        }
-      }
-
-      // 4. Copy REAL crisp donor pixels into unknown pixels of target patch
-      const sy = bestDonor >> 16;
-      const sx = bestDonor & 0xffff;
-      const patchConf = Math.max(0.15, bestPri / ((half + 1) * (half + 1) * 1.5));
-
-      for (let dy = -half; dy <= half; dy++) {
-        const ty = py + dy;
-        const dRow = ty * ww;
-        const sRow = (sy + dy) * ww;
-        for (let dx = -half; dx <= half; dx++) {
-          const ti = dRow + px + dx;
-          if (!target[ti]) continue;
-          const si = sRow + sx + dx;
-          const t4 = ti * 4;
-          const s4 = si * 4;
-          data[t4] = data[s4];
-          data[t4 + 1] = data[s4 + 1];
-          data[t4 + 2] = data[s4 + 2];
-          data[t4 + 3] = 255;
-          target[ti] = 0;
-          conf[ti] = patchConf;
-          remaining--;
+          baseR[i] = 0.25 * (baseR[i - 1] + baseR[i + 1] + baseR[i - ww] + baseR[i + ww]);
+          baseG[i] = 0.25 * (baseG[i - 1] + baseG[i + 1] + baseG[i - ww] + baseG[i + ww]);
+          baseB[i] = 0.25 * (baseB[i - 1] + baseB[i + 1] + baseB[i - ww] + baseB[i + ww]);
         }
       }
     }
 
+    // STAGE 2: Color-gated local texture patch transfer (rejects text & contrasting borders!)
+    const half = 3; // 7x7 crisp texture patches
+    const donors = [];
+    for (let y = half; y < wh - half; y += 2) {
+      for (let x = half; x < ww - half; x += 2) {
+        let valid = true, mR = 0, mG = 0, mB = 0, cnt = 0;
+        let minL = 255, maxL = 0;
+        for (let dy = -half; dy <= half && valid; dy += 2) {
+          const nr = (y + dy) * ww;
+          for (let dx = -half; dx <= half; dx += 2) {
+            const ni = nr + x + dx;
+            if (!origSource[ni]) { valid = false; break; }
+            const p = ni * 4;
+            mR += data[p]; mG += data[p + 1]; mB += data[p + 2]; cnt++;
+            const lum = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >> 8;
+            if (lum < minL) minL = lum;
+            if (lum > maxL) maxL = lum;
+          }
+        }
+        // Reject high-contrast donor patches (text letters, sharp frames/icons)
+        if (valid && (maxL - minL) < 55) {
+          donors.push({ x, y, r: mR / cnt, g: mG / cnt, b: mB / cnt });
+        }
+      }
+    }
+
+    // Write Stage-1 baseline first, then overlay matching crisp local texture from gated donors
+    const outR = new Float32Array(baseR);
+    const outG = new Float32Array(baseG);
+    const outB = new Float32Array(baseB);
+
+    if (donors.length >= 6) {
+      const step = half; // overlapping grid
+      for (let py = half; py < wh - half; py += step) {
+        for (let px = half; px < ww - half; px += step) {
+          const ci = py * ww + px;
+          if (!target[ci]) continue;
+
+          const tr = baseR[ci], tg = baseG[ci], tb = baseB[ci];
+          let bestD = null, bestCost = Infinity;
+          for (let d = 0; d < donors.length; d++) {
+            const dn = donors[d];
+            const cDiff = Math.abs(dn.r - tr) + Math.abs(dn.g - tg) + Math.abs(dn.b - tb);
+            if (cDiff > 48) continue; // STRICT color gate: never copy unrelated objects!
+            const dist = Math.hypot(dn.x - px, dn.y - py);
+            const cost = cDiff * 2.2 + dist * 0.35;
+            if (cost < bestCost) { bestCost = cost; bestD = dn; }
+          }
+
+          if (bestD) {
+            // Transfer high-frequency texture detail from bestD onto the exact Stage-1 luminance/color!
+            for (let dy = -half; dy <= half; dy++) {
+              const ty = py + dy, sy = bestD.y + dy;
+              if (ty < 1 || ty >= wh - 1) continue;
+              for (let dx = -half; dx <= half; dx++) {
+                const tx = px + dx, sx = bestD.x + dx;
+                if (tx < 1 || tx >= ww - 1) continue;
+                const ti = ty * ww + tx;
+                if (!target[ti]) continue;
+                const si = (sy * ww + sx) * 4;
+                // Preserve exact Stage-1 gradient color + add real donor texture residual!
+                const texR = data[si] - bestD.r;
+                const texG = data[si + 1] - bestD.g;
+                const texB = data[si + 2] - bestD.b;
+                outR[ti] = baseR[ti] + texR * 0.85;
+                outG[ti] = baseG[ti] + texG * 0.85;
+                outB[ti] = baseB[ti] + texB * 0.85;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < total; i++) {
+      if (!target[i]) continue;
+      const p = i * 4;
+      data[p] = Math.max(0, Math.min(255, Math.round(outR[i])));
+      data[p + 1] = Math.max(0, Math.min(255, Math.round(outG[i])));
+      data[p + 2] = Math.max(0, Math.min(255, Math.round(outB[i])));
+      data[p + 3] = 255;
+    }
     wctx.putImageData(imgData, 0, 0);
 
-    // 5. Composite back onto full-resolution ROI with a soft 2px feathered mask so seams are invisible
+    // Composite cleanly back to full resolution with soft 2px feathered alpha mask
     const outCanvas = document.createElement('canvas');
     outCanvas.width = rw; outCanvas.height = rh;
     const octx = outCanvas.getContext('2d');
@@ -892,18 +976,19 @@
     fctx.imageSmoothingQuality = 'high';
     fctx.drawImage(workCanvas, 0, 0, ww, wh, 0, 0, rw, rh);
 
+    // Build dilated feathered alpha mask at full ROI resolution
     const alphaMask = document.createElement('canvas');
     alphaMask.width = rw; alphaMask.height = rh;
     const actx = alphaMask.getContext('2d');
-    actx.filter = 'blur(1.5px)';
+    actx.filter = 'blur(2px)';
     actx.translate(-rx, -ry);
     maskDrawerFn(actx);
     actx.filter = 'none';
 
     fctx.globalCompositeOperation = 'destination-in';
     fctx.drawImage(alphaMask, 0, 0);
-
     octx.drawImage(featheredPatch, 0, 0);
+
     return { x: rx, y: ry, w: rw, h: rh, patchCanvas: outCanvas };
   }
 
@@ -916,7 +1001,7 @@
     return contentAwareInpaint(cleanCanvas, mctx => {
       mctx.fillStyle = '#ffffff';
       mctx.strokeStyle = '#ffffff';
-      mctx.lineWidth = 4;
+      mctx.lineWidth = 8;
       mctx.lineJoin = 'round';
       mctx.beginPath();
       mctx.moveTo(points[0].x, points[0].y);
@@ -941,12 +1026,9 @@
       mctx.lineCap = 'round';
       mctx.lineJoin = 'round';
       if (points.length === 1) {
-        mctx.beginPath();
-        mctx.arc(points[0].x, points[0].y, r, 0, Math.PI * 2);
-        mctx.fill();
+        mctx.beginPath(); mctx.arc(points[0].x, points[0].y, r, 0, Math.PI * 2); mctx.fill();
       } else {
-        mctx.beginPath();
-        mctx.moveTo(points[0].x, points[0].y);
+        mctx.beginPath(); mctx.moveTo(points[0].x, points[0].y);
         for (let i = 1; i < points.length; i++) mctx.lineTo(points[i].x, points[i].y);
         mctx.stroke();
       }
@@ -956,7 +1038,7 @@
   function inpaintRectRegion(cleanCanvas, x, y, w, h) {
     return contentAwareInpaint(cleanCanvas, mctx => {
       mctx.fillStyle = '#ffffff';
-      mctx.fillRect(x, y, w, h);
+      mctx.fillRect(x - 2, y - 2, w + 4, h + 4);
     }, { minX: x, minY: y, maxX: x + w, maxY: y + h });
   }
 
@@ -1003,6 +1085,7 @@
       if (tool === 'brush') currentOp = { kind: 'redact', type: 'brush', size: rSize, points: [p] };
       else if (tool === 'erase') currentOp = { kind: 'eraseSelect', points: [p] };
       else if (tool === 'eraseBrush') currentOp = { kind: 'eraseBrushSelect', size: eSize, points: [p] };
+      else if (tool === 'eraseRect') currentOp = { kind: 'eraseRectSelect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
       else if (tool === 'lasso') currentOp = { kind: 'redact', type: 'lasso', points: [p] };
       else if (tool === 'ellipse') currentOp = { kind: 'redact', type: 'ellipse', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
       else if (tool === 'rect') currentOp = { kind: 'redact', type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
@@ -1041,6 +1124,24 @@
       drawing = false;
       drawingDoc = null;
 
+      if (currentOp.kind === 'eraseRectSelect') {
+        const op = currentOp; currentOp = null;
+        const rx = Math.round(Math.min(op.x0, op.x1)), ry = Math.round(Math.min(op.y0, op.y1));
+        const rw = Math.round(Math.abs(op.x1 - op.x0)), rh = Math.round(Math.abs(op.y1 - op.y0));
+        if (rw >= 6 && rh >= 6) {
+          setStatus('Nesne temizleniyor...');
+          const clean = renderCleanCanvasForDoc(doc);
+          const patch = inpaintRectRegion(clean, rx, ry, rw, rh);
+          if (patch) {
+            doc.ops.push({ kind: 'inpaint', x: patch.x, y: patch.y, w: patch.w, h: patch.h, patchCanvas: patch.patchCanvas });
+            doc.redoStack = []; doc.textRegionsDirty = true;
+            setStatus('Seçili alan iz bırakmadan temizlendi');
+          }
+        }
+        renderDoc(doc);
+        return;
+      }
+
       if (currentOp.kind === 'eraseSelect' || currentOp.kind === 'eraseBrushSelect') {
         const op = currentOp;
         currentOp = null;
@@ -1072,6 +1173,11 @@
         currentOp = null;
         doc.textRegionsDirty = true;
         renderDoc(doc);
+      } else if (currentOp.kind === 'eraseRectSelect') {
+        c.strokeStyle = '#10b981'; c.fillStyle = 'rgba(16, 185, 129, 0.22)'; c.setLineDash([6, 4]);
+        const rx = Math.min(currentOp.x0, currentOp.x1), ry = Math.min(currentOp.y0, currentOp.y1);
+        const rw = Math.abs(currentOp.x1 - currentOp.x0), rh = Math.abs(currentOp.y1 - currentOp.y0);
+        c.fillRect(rx, ry, rw, rh); c.strokeRect(rx, ry, rw, rh);
       } else if (currentOp.kind === 'select') {
         const x = Math.round(Math.min(currentOp.x0, currentOp.x1));
         const y = Math.round(Math.min(currentOp.y0, currentOp.y1));
@@ -1748,8 +1854,8 @@
     const clean = renderCleanCanvasForDoc(doc);
     const style = analyzeTextStyle(clean, x, y, w, h);
 
-    // Seamlessly inpaint the original text away so there is ZERO rectangular box artifact!
-    const bgPatch = inpaintRectRegion(clean, x, y, w, h);
+    // Use spotless 4-edge trimmed-median background fill (never copies nearby letters/borders!)
+    const bgPatch = buildCleanTextBackground(clean, x, y, w, h);
     const bg = sampleTopBottomBg(clean, x, y, w, h);
 
     pendingTextRect = {

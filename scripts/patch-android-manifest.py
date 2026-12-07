@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Patches generated Tauri Android project:
-1. AndroidManifest.xml: removes INTERNET, sets allowBackup="false", adds ACTION_SEND & ACTION_EDIT,
-   and registers a dedicated FileProvider for zero-save direct sharing.
-2. res/xml/veilshot_file_paths.xml: exposes cacheDir/shared/ to FileProvider.
+1. AndroidManifest.xml:
+   - Removes INTERNET, sets allowBackup="false", adds ACTION_SEND & ACTION_EDIT
+   - Adds <queries> for Android 11+ share target visibility
+   - Registers dedicated FileProvider for zero-save direct sharing
+2. res/xml/veilshot_file_paths.xml: exposes external-cache-path and cache-path to FileProvider.
 3. app/build.gradle.kts (or build.gradle): adds bundled offline ML Kit Text Recognition v2.
 4. app/proguard-rules.pro: preserves VeilShotAndroidBridge & ML Kit classes in release builds.
 5. MainActivity.kt:
    - Receives shared/edited images (ACTION_SEND / ACTION_EDIT) and sends Base64 to WebView.
    - Exposes window.VeilShotAndroid.recognizeText(base64) using 100% offline bundled ML Kit OCR.
-   - Exposes window.VeilShotAndroid.shareImage(base64, mime, filename) with explicit grantUriPermission
-     for Huawei/EMUI/HarmonyOS, Samsung, Xiaomi, and Pixel share previews.
+   - Exposes window.VeilShotAndroid.shareImage(base64, mime, filename) using AndroidX ShareCompat
+     + externalCacheDir FileProvider (fixes Huawei HarmonyOS / EMUI / Android 11+ preview & sharing).
    - Exposes window.VeilShotAndroid.saveImage(base64, mime, filename) via MediaStore (Android 10+ zero-permission).
 """
 
@@ -26,6 +28,19 @@ def patch_manifest(path: Path) -> None:
         xml = xml.replace('android:allowBackup="true"', 'android:allowBackup="false"')
     elif "<application" in xml and "android:allowBackup=" not in xml:
         xml = xml.replace("<application", '<application android:allowBackup="false"', 1)
+
+    # Android 11+ package visibility for share targets
+    queries_block = (
+        "    <queries>\n"
+        "        <intent>\n"
+        '            <action android:name="android.intent.action.SEND" />\n'
+        '            <data android:mimeType="*/*" />\n'
+        "        </intent>\n"
+        "    </queries>\n"
+        "    <application"
+    )
+    if "<queries>" not in xml and "<application" in xml:
+        xml = xml.replace("<application", queries_block, 1)
 
     intent_block = (
         "            <intent-filter>\n"
@@ -68,6 +83,7 @@ def write_file_paths_xml(manifest_path: Path) -> None:
     xml_path.write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n'
         "<paths>\n"
+        '    <external-cache-path name="ext_shared_images" path="shared/" />\n'
         '    <cache-path name="shared_images" path="shared/" />\n'
         "</paths>\n",
         encoding="utf-8",
@@ -128,6 +144,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.core.app.ShareCompat
 import androidx.core.content.FileProvider
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
@@ -225,9 +242,15 @@ class MainActivity : TauriActivity() {{
     fun shareImage(base64Data: String, mimeType: String, fileName: String): String {{
       return try {{
         val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-        val shareDir = File(cacheDir, "shared")
+        val baseCache = externalCacheDir ?: cacheDir
+        val shareDir = File(baseCache, "shared")
         if (!shareDir.exists()) shareDir.mkdirs()
-        shareDir.listFiles()?.forEach {{ it.delete() }}
+
+        // Only prune files older than 10 minutes so active share sheets never race
+        val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+        shareDir.listFiles()?.forEach {{ f ->
+          if (f.lastModified() < cutoff) f.delete()
+        }}
 
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifEmpty {{ "veilshot.png" }}
         val resolvedMime = mimeType.ifEmpty {{ "image/png" }}
@@ -240,24 +263,26 @@ class MainActivity : TauriActivity() {{
           outFile
         )
 
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {{
-          type = resolvedMime
-          putExtra(Intent.EXTRA_STREAM, uri)
-          putExtra(Intent.EXTRA_TITLE, safeName)
-          clipData = ClipData.newUri(contentResolver, safeName, uri)
-          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }}
+        val baseSendIntent = ShareCompat.IntentBuilder(this@MainActivity)
+          .setType(resolvedMime)
+          .setStream(uri)
+          .intent
+          .apply {{
+            putExtra(Intent.EXTRA_TITLE, safeName)
+            clipData = ClipData.newUri(contentResolver, safeName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }}
 
-        // Explicitly grant URI read permission to all receiving apps (fixes Huawei/EMUI/HarmonyOS preview spinner)
+        // Grant URI read permission to every target activity (Android 11+ & Huawei HarmonyOS)
         try {{
-          val resolved = packageManager.queryIntentActivities(sendIntent, PackageManager.MATCH_DEFAULT_ONLY)
+          val resolved = packageManager.queryIntentActivities(baseSendIntent, PackageManager.MATCH_DEFAULT_ONLY)
           for (info in resolved) {{
             val pkgName = info.activityInfo?.packageName ?: continue
             grantUriPermission(pkgName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
           }}
         }} catch (_: Throwable) {{}}
 
-        val chooser = Intent.createChooser(sendIntent, safeName).apply {{
+        val chooser = Intent.createChooser(baseSendIntent, safeName).apply {{
           addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }}
 
