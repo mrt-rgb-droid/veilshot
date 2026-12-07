@@ -2,6 +2,7 @@
   const isTauri = Boolean(window.__TAURI_INTERNALS__);
   const fileInput = document.getElementById('fileInput');
   const pasteBtn = document.getElementById('pasteBtn');
+  const closeBtn = document.getElementById('closeBtn');
   const dropArea = document.getElementById('dropArea');
   const canvas = document.getElementById('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -16,7 +17,10 @@
 
   const textBar = document.getElementById('textBar');
   const textInput = document.getElementById('textInput');
+  const fontFamilySelect = document.getElementById('fontFamilySelect');
+  const boldToggleBtn = document.getElementById('boldToggleBtn');
   const fontSizeInput = document.getElementById('fontSizeInput');
+  const textColorInput = document.getElementById('textColorInput');
   const applyTextBtn = document.getElementById('applyTextBtn');
   const cancelTextBtn = document.getElementById('cancelTextBtn');
 
@@ -25,26 +29,34 @@
     amountsBtn.style.display = 'inline-flex';
   }
 
-  let sourceCanvas = null; // Offscreen clean copy of original loaded image
+  let sourceCanvas = null;
   let tool = 'lasso';
   let invertMode = false;
   let hideAmounts = false;
-  let ops = []; // Unified history
+  let textBold = true;
+  let ops = [];
   let redoStack = [];
   let peekingOriginal = false;
   let drawing = false;
   let currentOp = null;
 
-  // Move tool state: step 1 = select rect, step 2 = drag floating patch
   let activeMovePatch = null;
   let draggingPatch = false;
   let dragOffset = { x: 0, y: 0 };
-
-  // Text edit state
   let pendingTextRect = null;
 
   function setStatus(msg) {
     statusText.textContent = msg;
+  }
+
+  function rgbToHex(r, g, b) {
+    return '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  }
+
+  function fontStack(kind) {
+    if (kind === 'serif') return 'Georgia, "Times New Roman", serif';
+    if (kind === 'mono') return 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
+    return '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif';
   }
 
   function setTool(next) {
@@ -58,6 +70,11 @@
 
   document.querySelectorAll('.tool').forEach(btn => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
+  });
+
+  boldToggleBtn.addEventListener('click', () => {
+    textBold = !textBold;
+    boldToggleBtn.classList.toggle('active', textBold);
   });
 
   styleSelect.addEventListener('change', () => {
@@ -79,6 +96,7 @@
   function commitMovePatch() {
     if (activeMovePatch) {
       ops.push(activeMovePatch);
+      redoStack = [];
       activeMovePatch = null;
       draggingPatch = false;
       render();
@@ -90,6 +108,25 @@
     textBar.style.display = 'none';
     textInput.value = '';
   }
+
+  function closeImage() {
+    sourceCanvas = null;
+    ops = [];
+    redoStack = [];
+    activeMovePatch = null;
+    closeTextBar();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.width = 0;
+    canvas.height = 0;
+    canvas.style.display = 'none';
+    emptyState.style.display = 'block';
+    downloadBtn.disabled = true;
+    autoScanBtn.disabled = true;
+    closeBtn.disabled = true;
+    setStatus('Hazır — Boş sayfa');
+  }
+
+  closeBtn.addEventListener('click', closeImage);
 
   function undo() {
     if (activeMovePatch) {
@@ -117,6 +154,7 @@
   compareBtn.addEventListener('pointerup', stopPeek);
   compareBtn.addEventListener('pointerleave', stopPeek);
   compareBtn.addEventListener('pointercancel', stopPeek);
+
   document.getElementById('clearBtn').addEventListener('click', () => {
     activeMovePatch = null;
     ops = [];
@@ -144,7 +182,26 @@
     }
   });
 
-  // Triple-fallback image loader (fixes Android WebView file loading!)
+  async function loadImageFromDataUrl(dataUrl, label) {
+    try {
+      const res = await fetch(dataUrl);
+      const blob = await res.blob();
+      await loadImageFromBlob(blob, label);
+    } catch (err) {
+      setStatus(`Paylaşılan görsel açılamadı: ${err.message || err}`);
+    }
+  }
+
+  // Listen for Android Share / Edit Intent image
+  window.addEventListener('veilshot-shared-image', e => {
+    if (e.detail) loadImageFromDataUrl(e.detail, 'Paylaşılan ekran görüntüsü');
+  });
+  if (window.__VEILSHOT_SHARED_IMAGE__) {
+    const shared = window.__VEILSHOT_SHARED_IMAGE__;
+    window.__VEILSHOT_SHARED_IMAGE__ = null;
+    loadImageFromDataUrl(shared, 'Paylaşılan ekran görüntüsü');
+  }
+
   async function loadImageFromBlob(blob, label) {
     setStatus('Görsel yükleniyor...');
     try {
@@ -166,13 +223,9 @@
         drawable = await new Promise((resolve, reject) => {
           const url = URL.createObjectURL(blob);
           const img = new Image();
-          img.onload = () => {
-            URL.revokeObjectURL(url);
-            resolve(img);
-          };
+          img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
           img.onerror = () => {
             URL.revokeObjectURL(url);
-            // Final fallback: FileReader DataURL
             const fr = new FileReader();
             fr.onload = () => {
               const img2 = new Image();
@@ -199,6 +252,7 @@
       canvas.width = w;
       canvas.height = h;
       ops = [];
+      redoStack = [];
       activeMovePatch = null;
       closeTextBar();
 
@@ -206,6 +260,7 @@
       canvas.style.display = 'block';
       downloadBtn.disabled = false;
       autoScanBtn.disabled = false;
+      closeBtn.disabled = false;
       render();
       setStatus(`${label || 'Görsel'} yüklendi (${w}×${h})`);
     } catch (err) {
@@ -220,17 +275,13 @@
     fileInput.value = '';
   });
 
-  // Clipboard Paste (Windows Win+Shift+S, macOS Cmd+Ctrl+Shift+4, Linux PrintScreen -> Ctrl+V)
   window.addEventListener('paste', e => {
     const items = e.clipboardData && e.clipboardData.items;
     if (!items) return;
     for (const item of items) {
       if (item.type.startsWith('image/')) {
         const blob = item.getAsFile();
-        if (blob) {
-          loadImageFromBlob(blob, 'Pano ekran görüntüsü');
-          return;
-        }
+        if (blob) { loadImageFromBlob(blob, 'Pano ekran görüntüsü'); return; }
       }
     }
   });
@@ -256,22 +307,15 @@
     }
   });
 
-  // Drag & Drop
-  dropArea.addEventListener('dragover', e => {
-    e.preventDefault();
-    dropArea.classList.add('dragover');
-  });
+  dropArea.addEventListener('dragover', e => { e.preventDefault(); dropArea.classList.add('dragover'); });
   dropArea.addEventListener('dragleave', () => dropArea.classList.remove('dragover'));
   dropArea.addEventListener('drop', e => {
     e.preventDefault();
     dropArea.classList.remove('dragover');
     const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (file && file.type.startsWith('image/')) {
-      loadImageFromBlob(file, file.name);
-    }
+    if (file && file.type.startsWith('image/')) loadImageFromBlob(file, file.name);
   });
 
-  // Tauri Rust OCR Scan
   autoScanBtn.addEventListener('click', async () => {
     if (!isTauri || !sourceCanvas) return;
     setStatus('Yerel OCR taranıyor...');
@@ -286,10 +330,11 @@
       found.forEach(b => {
         ops.push({ kind: 'redact', type: 'rect', x0: b.x, y0: b.y, x1: b.x + b.width, y1: b.y + b.height });
       });
+      redoStack = [];
       render();
       setStatus(`OCR tamamlandı: ${found.length} hassas alan kapatıldı`);
     } catch (err) {
-      setStatus(`OCR notu: ${err}`);
+      setStatus(`OCR: Bu cihazda Tesseract yok — manuel araçlarla düzenleyebilirsiniz`);
     }
   });
 
@@ -301,24 +346,53 @@
     };
   }
 
-  function sampleBorderRGB(c, x, y, w, h) {
+  // Samples top & bottom border colors for smooth gradient background fill
+  function sampleTopBottomBg(c, x, y, w, h) {
+    const cctx = c.getContext('2d', { willReadFrequently: true });
+    const sx = Math.max(0, Math.min(c.width - 1, Math.floor(x)));
+    const ex = Math.max(0, Math.min(c.width - 1, Math.floor(x + w)));
+    const ty = Math.max(0, Math.min(c.height - 1, Math.floor(y) - 2));
+    const by = Math.max(0, Math.min(c.height - 1, Math.floor(y + h) + 2));
+
+    function avgRow(rowY) {
+      let r = 0, g = 0, b = 0, n = 0;
+      const step = Math.max(1, Math.floor((ex - sx) / 8));
+      for (let px = sx; px <= ex; px += step) {
+        const d = cctx.getImageData(px, rowY, 1, 1).data;
+        r += d[0]; g += d[1]; b += d[2]; n++;
+      }
+      return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [20, 20, 22];
+    }
+
+    return { top: avgRow(ty), bottom: avgRow(by) };
+  }
+
+  // Extracts the actual ink color of the original text inside the box!
+  function sampleInkColor(c, x, y, w, h, bgAvg) {
+    const cctx = c.getContext('2d', { willReadFrequently: true });
     const sx = Math.max(0, Math.min(c.width - 1, Math.floor(x)));
     const sy = Math.max(0, Math.min(c.height - 1, Math.floor(y)));
-    const ex = Math.max(0, Math.min(c.width - 1, Math.floor(x + w)));
-    const ey = Math.max(0, Math.min(c.height - 1, Math.floor(y + h)));
-    const pts = [
-      [sx, Math.max(0, sy - 2)],
-      [ex, Math.max(0, sy - 2)],
-      [sx, Math.min(c.height - 1, ey + 2)],
-      [ex, Math.min(c.height - 1, ey + 2)]
-    ];
-    let r = 0, g = 0, b = 0;
-    const cctx = c.getContext('2d', { willReadFrequently: true });
-    for (const [px, py] of pts) {
-      const d = cctx.getImageData(px, py, 1, 1).data;
-      r += d[0]; g += d[1]; b += d[2];
+    const sw = Math.max(1, Math.min(c.width - sx, Math.floor(w)));
+    const sh = Math.max(1, Math.min(c.height - sy, Math.floor(h)));
+    const data = cctx.getImageData(sx, sy, sw, sh).data;
+
+    const scored = [];
+    const stride = Math.max(1, Math.floor((sw * sh) / 600));
+    for (let i = 0; i < sw * sh; i += stride) {
+      const idx = i * 4;
+      const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+      const dist = Math.abs(r - bgAvg[0]) + Math.abs(g - bgAvg[1]) + Math.abs(b - bgAvg[2]);
+      scored.push({ dist, r, g, b });
     }
-    return [Math.round(r / 4), Math.round(g / 4), Math.round(b / 4)];
+    scored.sort((a, b) => b.dist - a.dist);
+    const topN = scored.slice(0, Math.max(5, Math.floor(scored.length * 0.12)));
+    if (!topN.length || topN[0].dist < 40) {
+      const luma = 0.299 * bgAvg[0] + 0.587 * bgAvg[1] + 0.114 * bgAvg[2];
+      return luma > 135 ? '#111113' : '#f4f4f5';
+    }
+    let r = 0, g = 0, b = 0;
+    for (const p of topN) { r += p.r; g += p.g; b += p.b; }
+    return rgbToHex(r / topN.length, g / topN.length, b / topN.length);
   }
 
   canvas.addEventListener('pointerdown', ev => {
@@ -326,7 +400,6 @@
     canvas.setPointerCapture(ev.pointerId);
     const p = getPos(ev);
 
-    // If we have an active floating Move patch, check if user tapped inside it to drag
     if (tool === 'move' && activeMovePatch) {
       const m = activeMovePatch;
       if (p.x >= m.dx && p.x <= m.dx + m.w && p.y >= m.dy && p.y <= m.dy + m.h) {
@@ -339,15 +412,10 @@
     }
 
     drawing = true;
-    if (tool === 'lasso') {
-      currentOp = { kind: 'redact', type: 'lasso', points: [p] };
-    } else if (tool === 'ellipse') {
-      currentOp = { kind: 'redact', type: 'ellipse', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-    } else if (tool === 'rect') {
-      currentOp = { kind: 'redact', type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-    } else if (tool === 'move' || tool === 'text') {
-      currentOp = { kind: 'select', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-    }
+    if (tool === 'lasso') currentOp = { kind: 'redact', type: 'lasso', points: [p] };
+    else if (tool === 'ellipse') currentOp = { kind: 'redact', type: 'ellipse', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    else if (tool === 'rect') currentOp = { kind: 'redact', type: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    else if (tool === 'move' || tool === 'text') currentOp = { kind: 'select', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
     render();
   });
 
@@ -363,19 +431,15 @@
     }
 
     if (!drawing || !currentOp) return;
-    if (currentOp.type === 'lasso') {
-      currentOp.points.push(p);
-    } else {
-      currentOp.x1 = p.x;
-      currentOp.y1 = p.y;
-    }
+    if (currentOp.type === 'lasso') currentOp.points.push(p);
+    else { currentOp.x1 = p.x; currentOp.y1 = p.y; }
     render();
   });
 
   function finishPointer() {
     if (draggingPatch) {
       draggingPatch = false;
-      setStatus('Parça taşındı — sabitlemek için dışına dokunun veya yeni seçim yapın');
+      setStatus('Parça taşındı — sabitlemek için dışına dokunun');
       return;
     }
     if (!drawing || !currentOp) return;
@@ -383,6 +447,7 @@
 
     if (currentOp.kind === 'redact') {
       ops.push(currentOp);
+      redoStack = [];
       currentOp = null;
       render();
     } else if (currentOp.kind === 'select') {
@@ -392,34 +457,44 @@
       const h = Math.round(Math.abs(currentOp.y1 - currentOp.y0));
       currentOp = null;
 
-      if (w < 6 || h < 6) {
-        render();
-        return;
-      }
+      if (w < 6 || h < 6) { render(); return; }
 
       if (tool === 'move') {
-        // Capture current rendered pixels inside the box as a movable patch
         render();
         const patchCanvas = document.createElement('canvas');
         patchCanvas.width = w;
         patchCanvas.height = h;
         patchCanvas.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, w, h);
-        const bg = sampleBorderRGB(canvas, x, y, w, h);
+        const bg = sampleTopBottomBg(canvas, x, y, w, h);
         activeMovePatch = {
           kind: 'move',
           sx: x, sy: y, w, h,
           dx: x, dy: y,
-          bgColor: `rgb(${bg[0]}, ${bg[1]}, ${bg[2]})`,
+          bgTop: `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
+          bgBot: `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`,
           patchCanvas
         };
         setStatus('Parça kesildi! Üzerinden tutup istediğiniz yere sürükleyin');
         render();
       } else if (tool === 'text') {
-        pendingTextRect = { x, y, w, h };
-        fontSizeInput.value = Math.max(12, Math.min(96, Math.round(h * 0.72)));
+        render();
+        const bg = sampleTopBottomBg(canvas, x, y, w, h);
+        const bgAvg = [
+          Math.round((bg.top[0] + bg.bottom[0]) / 2),
+          Math.round((bg.top[1] + bg.bottom[1]) / 2),
+          Math.round((bg.top[2] + bg.bottom[2]) / 2)
+        ];
+        const detectedInk = sampleInkColor(canvas, x, y, w, h, bgAvg);
+        pendingTextRect = {
+          x, y, w, h,
+          bgTop: `rgb(${bg.top[0]}, ${bg.top[1]}, ${bg.top[2]})`,
+          bgBot: `rgb(${bg.bottom[0]}, ${bg.bottom[1]}, ${bg.bottom[2]})`
+        };
+        fontSizeInput.value = Math.max(12, Math.min(120, Math.round(h * 0.74)));
+        textColorInput.value = detectedInk;
         textBar.style.display = 'flex';
         textInput.focus();
-        setStatus('Yeni metni yazıp Uygula butonuna basın');
+        setStatus(`Yazı rengi otomatik algılandı (${detectedInk}) — yeni metni yazın`);
         render();
       }
     }
@@ -430,27 +505,27 @@
 
   applyTextBtn.addEventListener('click', () => {
     if (!pendingTextRect || !sourceCanvas) return;
-    const { x, y, w, h } = pendingTextRect;
-    const bg = sampleBorderRGB(canvas, x, y, w, h);
-    const luma = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2];
-    const fgColor = luma > 135 ? '#111113' : '#f4f4f5';
     ops.push({
       kind: 'text',
-      x, y, w, h,
+      x: pendingTextRect.x,
+      y: pendingTextRect.y,
+      w: pendingTextRect.w,
+      h: pendingTextRect.h,
+      bgTop: pendingTextRect.bgTop,
+      bgBot: pendingTextRect.bgBot,
       text: textInput.value,
       fontSize: parseInt(fontSizeInput.value, 10) || 24,
-      bgColor: `rgb(${bg[0]}, ${bg[1]}, ${bg[2]})`,
-      fgColor
+      fontFamily: fontFamilySelect.value,
+      bold: textBold,
+      fgColor: textColorInput.value
     });
+    redoStack = [];
     closeTextBar();
     render();
-    setStatus('Metin güncellendi');
+    setStatus('Metin orijinal rengiyle güncellendi');
   });
 
-  cancelTextBtn.addEventListener('click', () => {
-    closeTextBar();
-    render();
-  });
+  cancelTextBtn.addEventListener('click', () => { closeTextBar(); render(); });
 
   function traceShape(c, s) {
     c.beginPath();
@@ -493,6 +568,14 @@
     ctx.restore();
   }
 
+  function fillGradientRect(x, y, w, h, topColor, botColor) {
+    const grad = ctx.createLinearGradient(x, y, x, y + h);
+    grad.addColorStop(0, topColor);
+    grad.addColorStop(1, botColor);
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, w, h);
+  }
+
   function render() {
     if (!sourceCanvas) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -530,16 +613,12 @@
       redactOps.forEach(s => applyRedactFill(s, style));
     }
 
-    // Apply Move & Text operations in order
     const editOps = ops.filter(o => o.kind === 'move' || o.kind === 'text');
     if (activeMovePatch) editOps.push(activeMovePatch);
 
     for (const op of editOps) {
       if (op.kind === 'move') {
-        // Fill vacated original area with sampled background color
-        ctx.fillStyle = op.bgColor;
-        ctx.fillRect(op.sx, op.sy, op.w, op.h);
-        // Draw cut piece at new position
+        fillGradientRect(op.sx, op.sy, op.w, op.h, op.bgTop, op.bgBot);
         ctx.drawImage(op.patchCanvas, op.dx, op.dy);
         if (op === activeMovePatch) {
           ctx.save();
@@ -550,16 +629,15 @@
           ctx.restore();
         }
       } else if (op.kind === 'text') {
-        ctx.fillStyle = op.bgColor;
-        ctx.fillRect(op.x, op.y, op.w, op.h);
+        fillGradientRect(op.x, op.y, op.w, op.h, op.bgTop, op.bgBot);
         ctx.fillStyle = op.fgColor;
-        ctx.font = `600 ${op.fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
+        const weight = op.bold ? '700' : '400';
+        ctx.font = `${weight} ${op.fontSize}px ${fontStack(op.fontFamily)}`;
         ctx.textBaseline = 'middle';
         ctx.fillText(op.text, op.x + 4, op.y + op.h / 2);
       }
     }
 
-    // Active selection outline
     if (currentOp) {
       ctx.save();
       ctx.strokeStyle = '#f4f4f5';
@@ -589,7 +667,6 @@
     }
   }
 
-  // Always ask where to save: Desktop Save As picker -> Android native Share/Save sheet -> Download fallback
   downloadBtn.addEventListener('click', async () => {
     if (!sourceCanvas) return;
     commitMovePatch();
@@ -597,12 +674,8 @@
     render();
 
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-    if (!blob) {
-      setStatus('PNG oluşturulamadı');
-      return;
-    }
+    if (!blob) { setStatus('PNG oluşturulamadı'); return; }
 
-    // 1. Desktop native "Save As" folder picker
     if (typeof window.showSaveFilePicker === 'function') {
       try {
         const handle = await window.showSaveFilePicker({
@@ -619,7 +692,6 @@
       }
     }
 
-    // 2. Android / Mobile native Share & Save sheet (lets user pick Files / Gallery / App)
     if (navigator.canShare && navigator.share) {
       try {
         const file = new File([blob], 'veilshot_clean.png', { type: 'image/png' });
@@ -633,7 +705,6 @@
       }
     }
 
-    // 2b. Tauri native Android fallback save to Download/Pictures
     if (isTauri) {
       try {
         const dataUrl = canvas.toDataURL('image/png');
@@ -644,7 +715,6 @@
       } catch (_) {}
     }
 
-    // 3. Fallback direct download
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

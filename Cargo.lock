@@ -466,7 +466,7 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "veilshot-cli"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "clap",
  "veilshot-core",
@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "veilshot-core"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "image",
  "regex",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "veilshot-ocr"
-version = "1.2.1"
+version = "1.3.0"
 dependencies = [
  "veilshot-core",
 ]

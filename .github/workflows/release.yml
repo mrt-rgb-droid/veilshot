@@ -81,6 +81,18 @@ jobs:
         if: steps.cache-tauri.outputs.cache-hit != 'true'
         run: cargo install tauri-cli --version "^2" --locked
 
+      - name: Cache Rust & Gradle Android build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.gradle/caches
+            apps/veilshot-app/src-tauri/target
+          key: ${{ runner.os }}-android-build-${{ hashFiles('**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-android-build-
+
       - name: Initialize Tauri Android, strip INTERNET, add Share/Edit screenshot intents
         working-directory: apps/veilshot-app/src-tauri
         run: |

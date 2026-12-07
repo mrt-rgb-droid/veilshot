@@ -19,6 +19,7 @@
       </label>
       <input id="fileInput" class="sr-only" type="file" accept="image/*" />
       <button id="pasteBtn" title="Panodan Yapıştır (Ctrl+V)">Yapıştır</button>
+      <button id="closeBtn" disabled title="Görseli kapat ve boş sayfaya dön">Kapat</button>
       <button id="autoScanBtn" style="display:none;" disabled>OCR Tara</button>
       <button id="downloadBtn" class="primary" disabled>
         <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -66,7 +67,14 @@
 
   <div id="textBar" class="text-bar">
     <input id="textInput" type="text" placeholder="Yeni metni yazın..." />
-    <input id="fontSizeInput" type="number" min="10" max="140" value="24" style="width:68px;" title="Yazı boyutu" />
+    <select id="fontFamilySelect" title="Yazı tipi">
+      <option value="sans">Sans</option>
+      <option value="serif">Serif (Afiş/Kitap)</option>
+      <option value="mono">Mono (Kod/IBAN)</option>
+    </select>
+    <button id="boldToggleBtn" class="active" title="Kalın"><b>B</b></button>
+    <input id="fontSizeInput" type="number" min="10" max="160" value="24" style="width:64px;" title="Boyut" />
+    <input id="textColorInput" type="color" value="#111113" style="width:34px; height:32px; padding:2px; background:var(--bg); border:1px solid var(--border); border-radius:6px;" title="Yazı rengi (otomatik algılanır)" />
     <button id="applyTextBtn" class="primary">Uygula</button>
     <button id="cancelTextBtn">İptal</button>
   </div>
@@ -78,7 +86,7 @@
   <main id="dropArea">
     <div id="emptyState" class="dropzone">
       <strong style="color:var(--text); font-size:0.92rem;">Görsel açın veya yapıştırın</strong>
-      <p>Üstten <b>Aç</b> ile görsel seçin, sürükleyip bırakın ya da ekran görüntüsü alıp <b>Ctrl+V</b> ile anında yapıştırın.</p>
+      <p>Üstten <b>Aç</b> ile görsel seçin, Android'de <b>Paylaş -&gt; VeilShot</b> yapın ya da masaüstünde <b>Ctrl+V</b> ile yapıştırın.</p>
     </div>
     <canvas id="canvas"></canvas>
   </main>
